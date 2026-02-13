@@ -5,13 +5,13 @@
 
 Currently it caches a number of blocks around the requested SpanIndex, and they all have to be contiguous, This is mostly fine for scrolling up and down (except for the fact that I don't handle incremental updates i.e. remove the last n and insert n new ones at start), but I can imagine ni practice having to bounce around a lot (go to a label, then hit back, etc.) which would invalidate the cache constantly.
 
-What if instead, it just keeps a set of (SpanIndex => EA) where each one can be evicted individually?
+What if instead, it just keeps a set of (SpanIndex => SegOffset) where each one can be evicted individually?
 
 On a cache miss we can efficiently prefetch items around the miss row, like we do now, but it doesn't have to evict *everything* from the cache
 
 This also handles scrolling since anything around the new scrolled-to row will either already be in the cache or get brought in.
 
-And when the underlying spanmap changes, we evict anything whose EA is >= the location of the change, and call `row_changed` to indicate they were changed.
+And when the underlying spanmap changes, we evict anything whose SegOffset is >= the location of the change, and call `row_changed` to indicate they were changed.
 
 Eviction policy?
 

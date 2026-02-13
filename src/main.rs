@@ -41,7 +41,6 @@ fn generate_test_names() -> Vec<NameListData> {
 	}).collect()
 }
 
-
 /// 0-based index of a span in a [`SpanMap`]. exists to make sure I don't fuck up
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct SpanIndex(usize);
@@ -52,14 +51,10 @@ impl From<SpanIndex> for i32 {
 	}
 }
 
-/// 0-based index of a row used by [`SpanMapModel`]. exists to make sure I don't fuck up
-#[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
-struct ModelRow(usize);
-
-impl core::ops::Sub<ModelRow> for ModelRow {
+impl core::ops::Sub<SpanIndex> for SpanIndex {
 	type Output = Self;
-	#[inline] fn sub(self, other: ModelRow) -> Self {
-		ModelRow(self.0 - other.0)
+	#[inline] fn sub(self, other: SpanIndex) -> Self {
+		SpanIndex(self.0 - other.0)
 	}
 }
 
@@ -79,6 +74,7 @@ impl From<SegOffset> for i32 {
 	}
 }
 
+/// Dummy SpanMap, to be replaced by real one eventually
 struct SpanMap {
 	// seg:   u16,
 	spans: BTreeMap<SegOffset, String>,
@@ -106,22 +102,29 @@ impl SpanMap {
 }
 
 // TODO: this a good value??
-/// how many rows can be cached at a time
-const CACHE_CAPACITY: usize = 100;
+// /// how many rows can be cached at a time
+// const CACHE_CAPACITY: usize = 100;
 
 /// when a row is requested, how many items before/after that row will be prefetched
 const CACHE_PREFETCH_DISTANCE: usize = 15;
 
+/// size of the cache
 const CACHE_LEN: usize = CACHE_PREFETCH_DISTANCE * 2;
 
+// use std::collections::{ HashMap };
 use std::cell::{ Cell, RefCell };
 
 struct SpanMapModel<'s> {
 	spanmap:    &'s SpanMap,
-	cache_offs: Cell<(SegOffset, SegOffset)>,
-	cache_idx:  Cell<(ModelRow, ModelRow)>,
 
-	// maps from index to offset; item i is cache_idx.0 + i
+	/// range of cached segment offsets. when the underlying spanmap changes, we can use this to
+	/// determine which items in the cache are invalid
+	cache_offs: Cell<(SegOffset, SegOffset)>,
+
+	/// range of cached span indexes (model rows). any requested row in this range is in the cache
+	cache_idx:  Cell<(SpanIndex, SpanIndex)>,
+
+	/// maps from span index/model row to segment offset; item i is cache_idx.0 + i
 	cache:      RefCell<Vec<SegOffset>>,
 }
 
@@ -129,13 +132,13 @@ impl<'s> SpanMapModel<'s> {
 	fn new(spanmap: &'s SpanMap) -> Self {
 		Self {
 			spanmap,
-			cache_offs:  Cell::new((SegOffset(0), SegOffset(0))),
-			cache_idx: Cell::new((ModelRow(0), ModelRow(0))),
-			cache:     RefCell::new(vec![SegOffset(0); CACHE_LEN]),
+			cache_offs: Cell::new((SegOffset(0), SegOffset(0))),
+			cache_idx:  Cell::new((SpanIndex(0), SpanIndex(0))),
+			cache:      RefCell::new(vec![SegOffset(0); CACHE_LEN]),
 		}
 	}
 
-	fn ensure_cached(&self, idx: ModelRow) {
+	fn ensure_cached(&self, idx: SpanIndex) {
 		let (start_idx, end_idx) = self.cache_idx.get();
 
 		if idx >= start_idx && idx < end_idx {
@@ -174,7 +177,7 @@ impl<'s> SpanMapModel<'s> {
 
 		println!("  cached segoffsets [{:04X} .. {:04X}]", new_start_offs.0, new_end_offs.0);
 
-		self.cache_idx.set((ModelRow(new_start_idx), ModelRow(new_end_idx)));
+		self.cache_idx.set((SpanIndex(new_start_idx), SpanIndex(new_end_idx)));
 		self.cache_offs.set((new_start_offs, new_end_offs));
 	}
 
@@ -199,7 +202,7 @@ impl<'s> SpanMapModel<'s> {
 		ret
 	}
 
-	fn get_nth_span(&self, n: ModelRow) -> (SegOffset, &str) {
+	fn get_nth_span(&self, n: SpanIndex) -> (SegOffset, &str) {
 		self.ensure_cached(n);
 		let (start_idx, end_idx) = self.cache_idx.get();
 		let cache = self.cache.borrow();
@@ -227,11 +230,9 @@ impl<'s> Model for SpanMapModel<'s> {
 
 		println!("row_data {}/{}", row, self.row_count());
 
-		let row = ModelRow(row);
-
-		let (segoffs, text) = self.get_nth_span(row);
+		let (segoffs, text) = self.get_nth_span(SpanIndex(row));
 		Some(CodeViewData {
-			text: format!("[{}]\n{}", row.0, text).into(),
+			text: format!("[{}]\n{}", row, text).into(),
 			seg: 0,
 			offs: segoffs.into(),
 		})
