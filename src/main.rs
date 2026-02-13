@@ -42,8 +42,16 @@ fn generate_test_names() -> Vec<NameListData> {
 }
 
 /// 0-based index of a span in a [`SpanMap`]. exists to make sure I don't fuck up
-#[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct SpanIndex(usize);
+
+impl SpanIndex {
+	fn is_within_delta_inclusive(&self, other: SpanIndex, delta: usize) -> bool {
+		if      self.0 == other.0 { true }
+		else if self.0  < other.0 { other.0 <= self.0 + delta }
+		else                      { self.0 <= other.0 + delta }
+	}
+}
 
 impl From<SpanIndex> for i32 {
 	fn from(value: SpanIndex) -> Self {
@@ -102,58 +110,76 @@ impl SpanMap {
 }
 
 // TODO: this a good value??
-// /// how many rows can be cached at a time
-// const CACHE_CAPACITY: usize = 100;
+/// how many rows can be cached at a time
+const CACHE_CAPACITY: usize = 100;
 
 /// when a row is requested, how many items before/after that row will be prefetched
 const CACHE_PREFETCH_DISTANCE: usize = 15;
 
-/// size of the cache
-const CACHE_LEN: usize = CACHE_PREFETCH_DISTANCE * 2;
-
-// use std::collections::{ HashMap };
-use std::cell::{ Cell, RefCell };
+use std::collections::{ HashMap };
+use std::cell::{ RefCell };
 
 struct SpanMapModel<'s> {
-	spanmap:    &'s SpanMap,
+	spanmap: &'s SpanMap,
 
-	/// range of cached segment offsets. when the underlying spanmap changes, we can use this to
-	/// determine which items in the cache are invalid
-	cache_offs: Cell<(SegOffset, SegOffset)>,
-
-	/// range of cached span indexes (model rows). any requested row in this range is in the cache
-	cache_idx:  Cell<(SpanIndex, SpanIndex)>,
-
-	/// maps from span index/model row to segment offset; item i is cache_idx.0 + i
-	cache:      RefCell<Vec<SegOffset>>,
+	/// cache maps from [`SpanIndex`] to [`SegOffset`].
+	cache: RefCell<HashMap<SpanIndex, SegOffset>>,
 }
 
 impl<'s> SpanMapModel<'s> {
 	fn new(spanmap: &'s SpanMap) -> Self {
 		Self {
 			spanmap,
-			cache_offs: Cell::new((SegOffset(0), SegOffset(0))),
-			cache_idx:  Cell::new((SpanIndex(0), SpanIndex(0))),
-			cache:      RefCell::new(vec![SegOffset(0); CACHE_LEN]),
+			cache: RefCell::new(HashMap::with_capacity(CACHE_CAPACITY)),
 		}
 	}
 
-	fn ensure_cached(&self, idx: SpanIndex) {
-		let (start_idx, end_idx) = self.cache_idx.get();
+	/// ensure that the cache has enough space to insert `num_spans` items, by evicting old items,
+	/// but do not evict any items within `CACHE_PREFETCH_DISTANCE` of `keep_around`.
+	fn ensure_cache_has_space_for(&self, num_spans: usize, keep_around: SpanIndex) {
+		let cache_size = self.cache.borrow().len();
 
-		if idx >= start_idx && idx < end_idx {
-			// yay!
-			println!("cache hit! {} in [{} .. {})", idx.0, start_idx.0, end_idx.0);
-			return;
+		if cache_size + num_spans > CACHE_CAPACITY {
+			println!("  cache eviction starting: have {} items, need space for {}",
+				cache_size, num_spans);
+
+			let mut to_remove = cache_size - (CACHE_CAPACITY - num_spans);
+
+			// since this is a HashMap, a random selection of to_remove items will be removed.
+			// random gets you within 10% of LRU, and is much easier to implement.
+
+			// TODO: is it possible to implement this without .retain() which visits every item
+			// in the cache? shame it doesn't accept a `std::ops::ControlFlow` for early exit
+			self.cache.borrow_mut().retain(|&idx, _| {
+				if idx.is_within_delta_inclusive(keep_around, CACHE_PREFETCH_DISTANCE) {
+					true
+				} else if to_remove != 0 {
+					println!("    evicting row {}", idx.0);
+					to_remove -= 1;
+					false
+				} else {
+					true
+				}
+			});
+
+			// println!("  cache eviction done: now have {} items", self.cache.borrow().len());
+		}
+	}
+
+	fn ensure_cached(&self, idx: SpanIndex) -> SegOffset {
+		match self.cache.borrow().get(&idx) {
+			Some(&offs) => {
+				// println!("cache hit! {} => {:04X}", idx.0, offs.0);
+				return offs;
+			}
+			None => {
+				println!("cache miss! {}", idx.0);
+			}
 		}
 
-		// TODO: I think it should be possible to save some work if idx is just out-of-bounds,
-		// rather than rebuilding the entire cache
-
-		println!("cache miss!");
 		// cache is empty; gotta refill
 		let new_start_idx = idx.0.saturating_sub(CACHE_PREFETCH_DISTANCE);
-		let new_end_idx   = self.spanmap.spans.len().min(idx.0 + CACHE_PREFETCH_DISTANCE);
+		let new_end_idx   = self.spanmap.spans.len().min(idx.0 + CACHE_PREFETCH_DISTANCE + 1);
 
 		println!("  caching indexes [{} .. {})", new_start_idx, new_end_idx);
 
@@ -163,22 +189,21 @@ impl<'s> SpanMapModel<'s> {
 		// now we need to find the offsets and put them in the cache
 		let num_spans = iter.len();
 		assert!(num_spans > 0);
-		assert!(num_spans <= CACHE_LEN);
+
+		// this over-evicts when scrolling; many of the items within the range are already in the
+		// cache. this results in the cache being (empirically) ~CACHE_PREFETCH_DISTANCE items
+		// short of full while scrolling. however when jumping, the cache can fill completely.
+		self.ensure_cache_has_space_for(num_spans, idx);
 
 		let mut cache = self.cache.borrow_mut();
 
 		for i in 0 .. num_spans {
-			cache[i] = *iter.next().unwrap().0;
+			cache.insert(SpanIndex(new_start_idx + i), *iter.next().unwrap().0);
 		}
 
-		// and finally update our cached ranges
-		let new_start_offs = cache[0];
-		let new_end_offs = cache[num_spans - 1];
-
-		println!("  cached segoffsets [{:04X} .. {:04X}]", new_start_offs.0, new_end_offs.0);
-
-		self.cache_idx.set((SpanIndex(new_start_idx), SpanIndex(new_end_idx)));
-		self.cache_offs.set((new_start_offs, new_end_offs));
+		drop(cache); // no more mut
+		println!("  =========> cache size {}", self.cache.borrow().len());
+		*self.cache.borrow().get(&idx).unwrap()
 	}
 
 	// takes the new start and end index. returns an iterator whose first item is the start_idx'th
@@ -203,13 +228,7 @@ impl<'s> SpanMapModel<'s> {
 	}
 
 	fn get_nth_span(&self, n: SpanIndex) -> (SegOffset, &str) {
-		self.ensure_cached(n);
-		let (start_idx, end_idx) = self.cache_idx.get();
-		let cache = self.cache.borrow();
-
-		assert!(n >= start_idx);
-		assert!(n < end_idx);
-		let segoffs = cache[(n - start_idx).0];
+		let segoffs = self.ensure_cached(n);
 		(segoffs, self.spanmap.spans.get(&segoffs).unwrap())
 	}
 }
@@ -227,8 +246,6 @@ impl<'s> Model for SpanMapModel<'s> {
 			// so I'm guessing there are cases where it might not be?
 			return None;
 		}
-
-		println!("row_data {}/{}", row, self.row_count());
 
 		let (segoffs, text) = self.get_nth_span(SpanIndex(row));
 		Some(CodeViewData {
