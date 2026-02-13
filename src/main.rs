@@ -18,10 +18,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 	window.global::<Host>().set_namelist_model(ModelRc::new(VecModel::from(generate_test_names())));
 
 	let sm = SpanMap::new_dummy();
-	let rsm: &SpanMap = unsafe { make_static(&sm) }; // oh shut up
-	let smm: SpanMapModel = SpanMapModel::new(rsm);
-	let mrc: ModelRc<CodeViewData> = ModelRc::new(smm);
-	window.global::<Host>().set_codeview_model(mrc);
+	window.global::<Host>().set_codeview_model(
+		ModelRc::new(CodeViewModel::new(unsafe { make_static(&sm) })));
 
 	window.global::<Host>().on_offset_to_idx(move |offset| {
 		let idx = sm.offset_to_idx(offset.into());
@@ -62,6 +60,10 @@ fn generate_test_names() -> Vec<NameListData> {
 		}
 	}).collect()
 }
+
+// ------------------------------------------------------------------------------------------------
+// SpanIndex, SegOffset (to keep myself sane)
+// ------------------------------------------------------------------------------------------------
 
 /// 0-based index of a span in a [`SpanMap`]. exists to make sure I don't fuck up
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -104,6 +106,10 @@ impl From<SegOffset> for i32 {
 	}
 }
 
+// ------------------------------------------------------------------------------------------------
+// (fake) SpanMap
+// ------------------------------------------------------------------------------------------------
+
 /// Dummy SpanMap, to be replaced by real one eventually
 struct SpanMap {
 	// seg:   u16,
@@ -129,7 +135,23 @@ impl SpanMap {
 		// TODO: in the real SpanMap, it'd just be .unwrap()
 		SpanIndex(iter.position(|(span_offs, _)| *span_offs == req_offs).unwrap_or(0))
 	}
+
+	fn len(&self) -> usize {
+		self.spans.len()
+	}
+
+	fn span_at(&self, offs: usize) -> &str {
+		self.spans.get(&SegOffset(offs)).unwrap()
+	}
+
+	fn iter(&self) -> BTreeIter<'_, SegOffset, String> {
+		self.spans.iter()
+	}
 }
+
+// ------------------------------------------------------------------------------------------------
+// CodeViewModel
+// ------------------------------------------------------------------------------------------------
 
 // TODO: this a good value??
 /// how many rows can be cached at a time
@@ -141,14 +163,14 @@ const CACHE_PREFETCH_DISTANCE: usize = 15;
 use std::collections::{ HashMap };
 use std::cell::{ RefCell };
 
-struct SpanMapModel<'s> {
+struct CodeViewModel<'s> {
 	spanmap: &'s SpanMap,
 
 	/// cache maps from [`SpanIndex`] to [`SegOffset`].
 	cache: RefCell<HashMap<SpanIndex, SegOffset>>,
 }
 
-impl<'s> SpanMapModel<'s> {
+impl<'s> CodeViewModel<'s> {
 	fn new(spanmap: &'s SpanMap) -> Self {
 		Self {
 			spanmap,
@@ -188,6 +210,7 @@ impl<'s> SpanMapModel<'s> {
 		}
 	}
 
+	/// ensures the given [`SpanIndex`] is cached, and returns its [`SegOffset`].
 	fn ensure_cached(&self, idx: SpanIndex) -> SegOffset {
 		match self.cache.borrow().get(&idx) {
 			Some(&offs) => {
@@ -201,7 +224,7 @@ impl<'s> SpanMapModel<'s> {
 
 		// cache is empty; gotta refill
 		let new_start_idx = idx.0.saturating_sub(CACHE_PREFETCH_DISTANCE);
-		let new_end_idx   = self.spanmap.spans.len().min(idx.0 + CACHE_PREFETCH_DISTANCE + 1);
+		let new_end_idx   = self.spanmap.len().min(idx.0 + CACHE_PREFETCH_DISTANCE + 1);
 
 		debug!("  caching indexes [{} .. {})", new_start_idx, new_end_idx);
 
@@ -228,12 +251,12 @@ impl<'s> SpanMapModel<'s> {
 		*self.cache.borrow().get(&idx).unwrap()
 	}
 
-	// takes the new start and end index. returns an iterator whose first item is the start_idx'th
-	// item in the spanmap and whose last item is the `end_idx-1`th item
-	//
-	// WARNING: O(n) operation
+	/// takes a start and end index. returns an iterator whose first item is the `start_idx`th item
+	/// in the spanmap and whose last item is the `end_idx-1`th item
+	///
+	/// WARNING: O(n) operation
 	fn bracket(&self, start_idx: usize, end_idx: usize) -> BTreeIter<'_, SegOffset, String> {
-		let mut ret = self.spanmap.spans.iter();
+		let mut ret = self.spanmap.iter();
 
 		for _ in 0 .. start_idx {
 			// .unwrap() okay because row_data() ensures the row < spans.len(), and start_idx
@@ -241,7 +264,7 @@ impl<'s> SpanMapModel<'s> {
 			ret.next().unwrap();
 		}
 
-		for _ in 0 .. (self.spanmap.spans.len() - end_idx) {
+		for _ in 0 .. (self.spanmap.len() - end_idx) {
 			// again saaaaaafe
 			ret.next_back().unwrap();
 		}
@@ -251,15 +274,15 @@ impl<'s> SpanMapModel<'s> {
 
 	fn get_nth_span(&self, n: SpanIndex) -> (SegOffset, &str) {
 		let segoffs = self.ensure_cached(n);
-		(segoffs, self.spanmap.spans.get(&segoffs).unwrap())
+		(segoffs, self.spanmap.span_at(segoffs.0))
 	}
 }
 
-impl<'s> Model for SpanMapModel<'s> {
+impl<'s> Model for CodeViewModel<'s> {
 	type Data = CodeViewData;
 
 	fn row_count(&self) -> usize {
-		self.spanmap.spans.len()
+		self.spanmap.len()
 	}
 
 	fn row_data(&self, row: usize) -> Option<Self::Data> {
