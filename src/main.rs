@@ -18,9 +18,9 @@ fn main() {
 	window.global::<Host>().set_codeview_model(mrc);
 
 	window.global::<Host>().on_offset_to_idx(move |offset| {
-		let idx = sm.offset_to_idx(SegOffset(TryInto::<usize>::try_into(offset).unwrap())).0;
-		println!("offset-to-idx: EA 0:{:04X} => {}", offset, idx);
-		TryInto::<u32>::try_into(idx).unwrap().try_into().unwrap()
+		let idx = sm.offset_to_idx(offset.into());
+		println!("offset-to-idx: EA 0:{:04X} => {}", offset, idx.0);
+		idx.into()
 	});
 
 	window.run().unwrap();
@@ -31,12 +31,12 @@ unsafe fn make_static<'a, T: ?Sized>(t: &'a T) -> &'static T {
 }
 
 fn generate_test_names() -> Vec<NameListData> {
-	TEST_DATA.iter().map(|(offs, _)| {
+	TEST_DATA.iter().map(|&(offs, _)| {
 		NameListData {
 			name: format!("PRG0_loc_{:04X}", offs).into(),
 			seg:  0,
 			// I doubt any offset is ever gonna be > i32::MAX buuuuut...
-			offs: TryInto::<u32>::try_into(*offs).unwrap().try_into().unwrap(),
+			offs: SegOffset(offs).into()
 		}
 	}).collect()
 }
@@ -45,6 +45,12 @@ fn generate_test_names() -> Vec<NameListData> {
 /// 0-based index of a span in a [`SpanMap`]. exists to make sure I don't fuck up
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct SpanIndex(usize);
+
+impl From<SpanIndex> for i32 {
+	fn from(value: SpanIndex) -> Self {
+		TryInto::<u32>::try_into(value.0).unwrap().try_into().unwrap()
+	}
+}
 
 /// 0-based index of a row used by [`SpanMapModel`]. exists to make sure I don't fuck up
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -60,6 +66,18 @@ impl core::ops::Sub<ModelRow> for ModelRow {
 /// 0-based index of an offset into a [`Segment`]. exists to make sure I don't fuck up
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct SegOffset(usize);
+
+impl From<i32> for SegOffset {
+	fn from(value: i32) -> Self {
+		Self(TryInto::<usize>::try_into(value).unwrap())
+	}
+}
+
+impl From<SegOffset> for i32 {
+	fn from(value: SegOffset) -> Self {
+		TryInto::<u32>::try_into(value.0).unwrap().try_into().unwrap()
+	}
+}
 
 struct SpanMap {
 	// seg:   u16,
@@ -215,7 +233,7 @@ impl<'s> Model for SpanMapModel<'s> {
 		Some(CodeViewData {
 			text: format!("[{}]\n{}", row.0, text).into(),
 			seg: 0,
-			offs: TryInto::<u32>::try_into(segoffs.0).unwrap().try_into().unwrap(),
+			offs: segoffs.into(),
 		})
 	}
 
