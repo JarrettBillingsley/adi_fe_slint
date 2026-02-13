@@ -1,163 +1,213 @@
 import "../resources/consolab.ttf";
 
 import { Palette, Button, ListView, StandardListView, VerticalBox, StyleMetrics, ScrollView }
-    from "std-widgets.slint";
+	from "std-widgets.slint";
+
+// ------------------------------------------------------------------------------------------------
+// Host interface
+// ------------------------------------------------------------------------------------------------
+
+// Data for one item in the name list, used by Host.namelist-model.
+export struct NameListData {
+	name: string,
+	seg:  int,
+	offs: int,
+}
+
+// Data for one item in the code view, used by Host.codeview-model.
+export struct CodeViewData {
+	seg:  int,
+	offs: int,
+	text: string,
+}
+
+// Models and callbacks which are set by or interface to the host.
+export global Host {
+	// --------------------------------------------------------------------------------------------
+	// Properties
+
+	in-out property<[NameListData]> namelist-model: [
+		// testing data, actually filled in by host app
+		{ name: "loc_0040", seg: 0, offs: 64 },
+		{ name: "loc_0048", seg: 0, offs: 72 },
+		{ name: "loc_0050", seg: 0, offs: 80 },
+		{ name: "loc_0058", seg: 0, offs: 88 },
+		{ name: "loc_0060", seg: 0, offs: 96 },
+		{ name: "loc_0068", seg: 0, offs: 104 },
+		{ name: "loc_0070", seg: 0, offs: 112 },
+		{ name: "loc_0078", seg: 0, offs: 120 },
+		{ name: "loc_0080", seg: 0, offs: 128 },
+	];
+
+	in-out property<[CodeViewData]> codeview-model: [
+		// testing data, actually filled in by host app
+		{ seg: 0, offs: 0,  text: "lda\nsta\nlda\nsta" },
+		{ seg: 0, offs: 4,  text: "aaaaaaaaa" },
+		{ seg: 0, offs: 5,  text: "lda" },
+		{ seg: 0, offs: 6,  text: "sta" },
+		{ seg: 0, offs: 7,  text: "bcc" },
+		{ seg: 0, offs: 8,  text: "jsr" },
+		{ seg: 0, offs: 9,  text: "rts" },
+		{ seg: 0, offs: 10, text: "ld h, l" },
+		{ seg: 0, offs: 11, text: "add b, c" },
+	];
+
+	// --------------------------------------------------------------------------------------------
+	// Callbacks
+
+    // The "File > Open" menu item was selected.
+	callback file-open;
+
+    // Converts from an offset into the current segment into a span index; used to seek to a
+    // specific location in the code view.
+	callback offset-to-idx(int) -> int;
+
+    // for testing
+	file-open => { debug("Open a file!"); };
+}
 
 // ------------------------------------------------------------------------------------------------
 // NameList
 // ------------------------------------------------------------------------------------------------
 
-export struct NameListData {
-    name: string,
-    seg:  int,
-    offs: int,
-}
+component NameListItem inherits Rectangle {
+	in property<NameListData> data;
+	callback clicked(int, int);
 
-component NameListButton inherits Rectangle {
-    in property<NameListData> data;
-    callback clicked(int, int);
+	background: touch.pressed ? #6b8282 : touch.has-hover ? #6c616c :  #456;
+	height: txt.preferred-height + StyleMetrics.layout-padding;
+	txt := Text {
+		x: StyleMetrics.layout-padding;
+		text: data.name;
+		font-family: "Consolas";
+		font-size: 12pt;
+		color: touch.pressed ? #fff : #eee;
+	}
 
-    background: touch.pressed ? #6b8282 : touch.has-hover ? #6c616c :  #456;
-    height: txt.preferred-height + StyleMetrics.layout-padding;
-    txt := Text {
-        x: StyleMetrics.layout-padding;
-        text: data.name;
-        font-family: "Consolas";
-        font-size: 12pt;
-        color: touch.pressed ? #fff : #eee;
-    }
-
-    touch := TouchArea {
-        clicked => { root.clicked(data.seg, data.offs); }
-    }
+	touch := TouchArea {
+		clicked => { root.clicked(data.seg, data.offs); }
+	}
 }
 
 component NameList inherits Rectangle {
-    min-width:       250px;
-    preferred-width: 250px;
-    max-width:       400px;
-    in-out property<[NameListData]> model;
-    callback jump-to(int, int);
+	min-width:       250px;
+	preferred-width: 250px;
+	max-width:       400px;
+	in-out property<[NameListData]> model: Host.namelist-model;
+	callback jump-to(int, int);
 
-    VerticalBox {
-        Text {
-            text: "Names";
-            font-size: 14pt;
-            font-weight: 900;
-        }
-        ListView {
-            for item in model : NameListButton {
-                data: item;
-                clicked(seg, offs) => { jump-to(seg, offs); }
-            }
-        }
-    }
+	VerticalBox {
+		Text {
+			text: "Names";
+			font-size: 14pt;
+			font-weight: 900;
+		}
+		ListView {
+			for item in model : NameListItem {
+				data: item;
+				clicked(seg, offs) => { jump-to(seg, offs); }
+			}
+		}
+	}
 }
 
 // ------------------------------------------------------------------------------------------------
-// CodeListing
+// CodeView
 // ------------------------------------------------------------------------------------------------
 
-export struct CodeBlockData {
-    seg:  int,
-    offs: int,
-    text: string,
+component CodeViewItem inherits Rectangle {
+	in property<CodeViewData> data;
+
+	// for debugging
+	border-width: 0.3px;
+	border-color: white;
+
+	background: black;
+	height: txt.preferred-height;
+	txt := Text {
+		x: StyleMetrics.layout-padding;
+		text: data.text;
+		font-family: "Consolas";
+		font-size: 12pt;
+		color: white;
+	}
+
+	init => {
+		debug("manifested code block at \{data.seg}:\{data.offs} (y=\{self.y/1px})");
+	}
 }
 
-component CodeListingBlock inherits Rectangle {
-    in property<CodeBlockData> data;
+component CodeView inherits Rectangle {
+	in-out property<[CodeViewData]> model: Host.codeview-model;
 
-    // for debugging
-    border-width: 0.3px;
-    border-color: white;
+	private property <length> item-height: lv.viewport-height / self.model.length;
+	private property <int> into-view-item: 0;
+	private property <length> into-view-item-y: item-y(into-view-item);
+	pure function item-y(index: int) -> length {
+		return lv.viewport-y + index * item-height;
+	}
 
-    background: black;
-    height: txt.preferred-height;
-    txt := Text {
-        x: StyleMetrics.layout-padding;
-        text: data.text;
-        font-family: "Consolas";
-        font-size: 12pt;
-        color: white;
-    }
+	public function bring-into-view(offset: int) {
+		let index = Host.offset-to-idx(offset);
 
-    init => {
-        debug("manifested code block at \{data.seg}:\{data.offs} (y=\{self.y/1px})");
-    }
-}
+		if (index < 0 || index >= model.length) {
+			return;
+		}
 
-component CodeListing inherits Rectangle {
-    in-out property<[CodeBlockData]> model;
-    callback offset-to-idx(int) -> int;
+		into-view-item = index;
 
-    private property <length> item-height: lv.viewport-height / self.model.length;
-    private property <int> into-view-item: 0;
-    private property <length> into-view-item-y: item-y(into-view-item);
-    pure function item-y(index: int) -> length {
-        return lv.viewport-y + index * item-height;
-    }
+		// debug("-----------------------------------------");
+		// debug("item-height = " + item-height / 1px);
+		// debug("lv.viewport-height = " + lv.viewport-height / 1px);
+		// debug("into-view-item-y = " + into-view-item-y / 1px);
 
-    public function bring-into-view(offset: int) {
-        let index = offset-to-idx(offset);
+		// it looks silly that we're doing these twice, but it's because we don't know the *actual*
+		// y position of the item to scroll to, so we have to iteratively approach it. doing it
+		// a third time does not help - the UI has to do its relayout pass before we know for sure
+		// what the item's Y is, because lv.viewport-height only changes after that.
+		//
+		// so actually this doesn't work. usually the user has to finish the job themselves.
+		//
+		// why isn't this built into ListView? shrug
 
-        if (index < 0 || index >= model.length) {
-            return;
-        }
+		if (into-view-item-y < 0) {
+			lv.viewport-y += 0 - into-view-item-y;
+		}
 
-        into-view-item = index;
+		// debug("  into-view-item-y = " + into-view-item-y / 1px);
 
-        debug("-----------------------------------------");
-        debug("item-height = " + item-height / 1px);
-        debug("lv.viewport-height = " + lv.viewport-height / 1px);
-        debug("into-view-item-y = " + into-view-item-y / 1px);
+		if (into-view-item-y < 0) {
+			lv.viewport-y += 0 - into-view-item-y;
+		}
 
-        // it looks silly that we're doing these twice, but it's because we don't know the *actual*
-        // y position of the item to scroll to, so we have to iteratively approach it. doing it
-        // a third time does not help - the UI has to do its relayout pass before we know for sure
-        // what the item's Y is, because lv.viewport-height only changes after that.
-        //
-        // so actually this doesn't work. usually the user has to finish the job themselves.
-        //
-        // why isn't this built into ListView? shrug
+		// debug("  into-view-item-y = " + into-view-item-y / 1px);
 
-        if (into-view-item-y < 0) {
-            lv.viewport-y += 0 - into-view-item-y;
-        }
+		if (into-view-item-y + item-height > lv.visible-height) {
+			lv.viewport-y -= into-view-item-y + item-height - lv.visible-height;
+		}
 
-        debug("  into-view-item-y = " + into-view-item-y / 1px);
+		// debug("  into-view-item-y = " + into-view-item-y / 1px);
 
-        if (into-view-item-y < 0) {
-            lv.viewport-y += 0 - into-view-item-y;
-        }
+		if (into-view-item-y + item-height > lv.visible-height) {
+			lv.viewport-y -= into-view-item-y + item-height - lv.visible-height;
+		}
 
-        debug("  into-view-item-y = " + into-view-item-y / 1px);
+		// debug("  into-view-item-y = " + into-view-item-y / 1px);
+		// debug("-----------------------------------------");
+	}
 
-        if (into-view-item-y + item-height > lv.visible-height) {
-            lv.viewport-y -= into-view-item-y + item-height - lv.visible-height;
-        }
-
-        debug("  into-view-item-y = " + into-view-item-y / 1px);
-
-        if (into-view-item-y + item-height > lv.visible-height) {
-            lv.viewport-y -= into-view-item-y + item-height - lv.visible-height;
-        }
-
-        debug("  into-view-item-y = " + into-view-item-y / 1px);
-        debug("-----------------------------------------");
-    }
-
-    VerticalBox {
-        Text {
-            text: "Code";
-            font-size: 14pt;
-            font-weight: 900;
-        }
-        lv := ListView {
-            for item in model : CodeListingBlock {
-                data: item;
-            }
-        }
-    }
+	VerticalBox {
+		Text {
+			text: "Code";
+			font-size: 14pt;
+			font-weight: 900;
+		}
+		lv := ListView {
+			for item in model : CodeViewItem {
+				data: item;
+			}
+		}
+	}
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -165,105 +215,64 @@ component CodeListing inherits Rectangle {
 // ------------------------------------------------------------------------------------------------
 
 component VSplitter inherits TouchArea {
-    width: 6px;
-    mouse-cursor: ew-resize;
+	width: 6px;
+	mouse-cursor: ew-resize;
 
-    Rectangle {
-        width: 100%;
-        height: 100%;
-        background: Palette.accent-background;
-    }
+	Rectangle {
+		width: 100%;
+		height: 100%;
+		background: Palette.accent-background;
+	}
 }
 
 export component AdiFE inherits Window {
-    // --------------------------------------------------------------------------------------------
-    // Properties
+	// --------------------------------------------------------------------------------------------
+	// Main layout
 
-    in-out property<[NameListData]> namelist-model: [
-        // testing data, actually filled in by host app
-        { name: "loc_0040", seg: 0, offs: 64 },
-        { name: "loc_0048", seg: 0, offs: 72 },
-        { name: "loc_0050", seg: 0, offs: 80 },
-        { name: "loc_0058", seg: 0, offs: 88 },
-        { name: "loc_0060", seg: 0, offs: 96 },
-        { name: "loc_0068", seg: 0, offs: 104 },
-        { name: "loc_0070", seg: 0, offs: 112 },
-        { name: "loc_0078", seg: 0, offs: 120 },
-        { name: "loc_0080", seg: 0, offs: 128 },
-    ];
+	min-width:         800px;
+	min-height:        600px;
+	preferred-width:  1100px;
+	preferred-height:  750px;
+	title:             "ADI";
 
-    in-out property<[CodeBlockData]> codelisting-model: [
-        // testing data, actually filled in by host app
-        { seg: 0, offs: 0,  text: "lda\nsta\nlda\nsta" },
-        { seg: 0, offs: 4,  text: "aaaaaaaaa" },
-        { seg: 0, offs: 5,  text: "lda" },
-        { seg: 0, offs: 6,  text: "sta" },
-        { seg: 0, offs: 7,  text: "bcc" },
-        { seg: 0, offs: 8,  text: "jsr" },
-        { seg: 0, offs: 9,  text: "rts" },
-        { seg: 0, offs: 10, text: "ld h, l" },
-        { seg: 0, offs: 11, text: "add b, c" },
-    ];
+	Rectangle {
+		namelist := NameList {
+			x: 0;
+			width: self.preferred-width;
 
-    // --------------------------------------------------------------------------------------------
-    // Callbacks
+			jump-to(seg, offs) => {
+				debug("Jump to location \{seg}:\{offs}");
+                // TODO: listing should know which segment it's viewing
+				listing.bring-into-view(offs);
+			}
+		}
 
-    callback file-open;
-    file-open => { debug("Open a file!"); };
+		splitter := VSplitter {
+			x: namelist.x + namelist.width;
+			moved => {
+				namelist.width =
+					clamp(self.x + self.mouse-x - self.pressed-x,
+						namelist.min-width,
+						namelist.max-width);
+			}
+		}
 
-    callback offset-to-idx(int) -> int;
+		listing := CodeView {
+			x: splitter.x + splitter.width;
+			width: root.width - self.x;
+		}
+	}
 
-    // --------------------------------------------------------------------------------------------
-    // Main layout
+	// --------------------------------------------------------------------------------------------
+	// Menu
 
-    min-width:         800px;
-    min-height:        600px;
-    preferred-width:  1100px;
-    preferred-height:  750px;
-    title:            "ADI????";
-
-    Rectangle {
-        namelist := NameList {
-            x: 0;
-            width: self.preferred-width;
-            model <=> namelist-model;
-
-            jump-to(seg, offs) => {
-                debug("Jump to location \{seg}:\{offs}");
-                listing.bring-into-view(offs);
-            }
-        }
-
-        splitter := VSplitter {
-            x: namelist.x + namelist.width;
-            moved => {
-                namelist.width =
-                    clamp(self.x + self.mouse-x - self.pressed-x,
-                        namelist.min-width,
-                        namelist.max-width);
-            }
-        }
-
-        listing := CodeListing {
-            x: splitter.x + splitter.width;
-            width: root.width - self.x;
-            model <=> codelisting-model;
-
-            offset-to-idx(offs) => {
-                return root.offset-to-idx(offs);
-            }
-        }
-    }
-
-    // --------------------------------------------------------------------------------------------
-    // Menu
-    MenuBar {
-        Menu {
-            title: "File";
-            MenuItem {
-                title: "Open";
-                activated => { file-open(); }
-            }
-        }
-    }
+	MenuBar {
+		Menu {
+			title: "File";
+			MenuItem {
+				title: "Open";
+				activated => { Host.file-open(); }
+			}
+		}
+	}
 }
