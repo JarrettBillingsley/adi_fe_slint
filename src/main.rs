@@ -1,5 +1,9 @@
 
 use std::collections::{ BTreeMap, btree_map::Iter as BTreeIter };
+
+use simplelog::*;
+use log::*;
+
 use slint::{ ModelRc, VecModel, Model, ModelTracker };
 
 slint::include_modules!();
@@ -7,7 +11,9 @@ slint::include_modules!();
 mod test_data;
 use test_data::TEST_DATA;
 
-fn main() {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+	setup_logging(LevelFilter::Trace)?;
+
 	let window = AdiFE::new().unwrap();
 	window.global::<Host>().set_namelist_model(ModelRc::new(VecModel::from(generate_test_names())));
 
@@ -19,11 +25,27 @@ fn main() {
 
 	window.global::<Host>().on_offset_to_idx(move |offset| {
 		let idx = sm.offset_to_idx(offset.into());
-		println!("offset-to-idx: EA 0:{:04X} => {}", offset, idx.0);
+		debug!("offset-to-idx: EA 0:{:04X} => {}", offset, idx.0);
 		idx.into()
 	});
 
-	window.run().unwrap();
+	window.run()?;
+	Ok(())
+}
+
+fn setup_logging(max_level: LevelFilter) -> Result<(), SetLoggerError> {
+	let log_config = ConfigBuilder::new()
+		.set_level_color(Level::Info, Some(simplelog::Color::Green))
+		.set_level_color(Level::Debug, Some(simplelog::Color::Cyan))
+		.set_level_color(Level::Trace, Some(simplelog::Color::White))
+		.set_time_level(LevelFilter::Off)
+		.set_thread_level(LevelFilter::Off)
+		.set_target_level(LevelFilter::Off)
+		// .set_location_level(LevelFilter::Error)
+		.set_location_level(LevelFilter::Off)
+		.set_level_padding(LevelPadding::Right)
+		.build();
+	TermLogger::init(max_level, log_config, TerminalMode::Mixed, ColorChoice::Always)
 }
 
 unsafe fn make_static<'a, T: ?Sized>(t: &'a T) -> &'static T {
@@ -140,7 +162,7 @@ impl<'s> SpanMapModel<'s> {
 		let cache_size = self.cache.borrow().len();
 
 		if cache_size + num_spans > CACHE_CAPACITY {
-			println!("  cache eviction starting: have {} items, need space for {}",
+			debug!("  cache eviction starting: have {} items, need space for {}",
 				cache_size, num_spans);
 
 			let mut to_remove = cache_size - (CACHE_CAPACITY - num_spans);
@@ -154,7 +176,7 @@ impl<'s> SpanMapModel<'s> {
 				if idx.is_within_delta_inclusive(keep_around, CACHE_PREFETCH_DISTANCE) {
 					true
 				} else if to_remove != 0 {
-					println!("    evicting row {}", idx.0);
+					debug!("    evicting row {}", idx.0);
 					to_remove -= 1;
 					false
 				} else {
@@ -162,18 +184,18 @@ impl<'s> SpanMapModel<'s> {
 				}
 			});
 
-			// println!("  cache eviction done: now have {} items", self.cache.borrow().len());
+			// debug!("  cache eviction done: now have {} items", self.cache.borrow().len());
 		}
 	}
 
 	fn ensure_cached(&self, idx: SpanIndex) -> SegOffset {
 		match self.cache.borrow().get(&idx) {
 			Some(&offs) => {
-				// println!("cache hit! {} => {:04X}", idx.0, offs.0);
+				// debug!("cache hit! {} => {:04X}", idx.0, offs.0);
 				return offs;
 			}
 			None => {
-				println!("cache miss! {}", idx.0);
+				debug!("cache miss! {}", idx.0);
 			}
 		}
 
@@ -181,7 +203,7 @@ impl<'s> SpanMapModel<'s> {
 		let new_start_idx = idx.0.saturating_sub(CACHE_PREFETCH_DISTANCE);
 		let new_end_idx   = self.spanmap.spans.len().min(idx.0 + CACHE_PREFETCH_DISTANCE + 1);
 
-		println!("  caching indexes [{} .. {})", new_start_idx, new_end_idx);
+		debug!("  caching indexes [{} .. {})", new_start_idx, new_end_idx);
 
 		// get an iterator that brackets the items [new_start_idx, new_end_idx)
 		let mut iter = self.bracket(new_start_idx, new_end_idx);
@@ -202,7 +224,7 @@ impl<'s> SpanMapModel<'s> {
 		}
 
 		drop(cache); // no more mut
-		println!("  =========> cache size {}", self.cache.borrow().len());
+		debug!("  =========> cache size {}", self.cache.borrow().len());
 		*self.cache.borrow().get(&idx).unwrap()
 	}
 
