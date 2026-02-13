@@ -148,6 +148,10 @@ component CodeView inherits Rectangle {
 	}
 
 	public function bring-into-view(offset: int) {
+		// TODO: I want to visually highlight the jumped-to code block.
+		// we can do model[index]. but we can't index children...
+		// maybe CodeViewData can have a "highlight" bool field?
+		// yes, it can, but then that puts the UI shit into the model, which is Bad.
 		let index = Host.offset-to-idx(offset);
 
 		if (index < 0 || index >= model.length) {

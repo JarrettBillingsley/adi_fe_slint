@@ -18,7 +18,7 @@ fn main() {
 	window.global::<Host>().set_codeview_model(mrc);
 
 	window.global::<Host>().on_offset_to_idx(move |offset| {
-		let idx = sm.offset_to_idx(TryInto::<usize>::try_into(offset).unwrap());
+		let idx = sm.offset_to_idx(SegOffset(TryInto::<usize>::try_into(offset).unwrap())).0;
 		println!("offset-to-idx: EA 0:{:04X} => {}", offset, idx);
 		TryInto::<u32>::try_into(idx).unwrap().try_into().unwrap()
 	});
@@ -41,9 +41,29 @@ fn generate_test_names() -> Vec<NameListData> {
 	}).collect()
 }
 
+
+/// 0-based index of a span in a [`SpanMap`]. exists to make sure I don't fuck up
+#[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct SpanIndex(usize);
+
+/// 0-based index of a row used by [`SpanMapModel`]. exists to make sure I don't fuck up
+#[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct ModelRow(usize);
+
+impl core::ops::Sub<ModelRow> for ModelRow {
+	type Output = Self;
+	#[inline] fn sub(self, other: ModelRow) -> Self {
+		ModelRow(self.0 - other.0)
+	}
+}
+
+/// 0-based index of an offset into a [`Segment`]. exists to make sure I don't fuck up
+#[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct SegOffset(usize);
+
 struct SpanMap {
 	// seg:   u16,
-	spans: BTreeMap<usize, &'static str>,
+	spans: BTreeMap<SegOffset, String>,
 	// end:   usize,
 }
 
@@ -51,48 +71,58 @@ impl SpanMap {
 	fn new_dummy() -> Self {
 		SpanMap {
 			// seg: 0,
-			spans: TEST_DATA.iter().copied().collect(),
+			spans: TEST_DATA
+				.iter()
+				.map(|&(offs, text)| (SegOffset(offs), String::from(text)))
+				.collect(),
 			// end: 0x10000,
 		}
 	}
 
 	/// get the index of the given segment offset
-	fn offset_to_idx(&self, offs: usize) -> usize {
+	fn offset_to_idx(&self, req_offs: SegOffset) -> SpanIndex {
 		let mut iter = self.spans.iter();
 		// TODO: in the real SpanMap, it'd just be .unwrap()
-		iter.position(|(myoffs, _)| *myoffs == offs).unwrap_or(0)
+		SpanIndex(iter.position(|(span_offs, _)| *span_offs == req_offs).unwrap_or(0))
 	}
 }
 
-const CACHE_DISTANCE: usize = 15;
-const CACHE_LEN: usize = 2 * CACHE_DISTANCE;
+// TODO: this a good value??
+/// how many rows can be cached at a time
+const CACHE_CAPACITY: usize = 100;
+
+/// when a row is requested, how many items before/after that row will be prefetched
+const CACHE_PREFETCH_DISTANCE: usize = 15;
+
+const CACHE_LEN: usize = CACHE_PREFETCH_DISTANCE * 2;
 
 use std::cell::{ Cell, RefCell };
-// use std::ops::{ Bound, RangeBounds };
 
 struct SpanMapModel<'s> {
-	spanmap:   &'s SpanMap,
-	cache_ea:  Cell<(usize, usize)>, // the offset, not the ea, but I'm just keeping it straight
-	cache_idx: Cell<(usize, usize)>,
-	cache:     RefCell<Vec<usize>>,  // maps from index to EA; item i is cache_idx.0 + i
+	spanmap:    &'s SpanMap,
+	cache_offs: Cell<(SegOffset, SegOffset)>,
+	cache_idx:  Cell<(ModelRow, ModelRow)>,
+
+	// maps from index to offset; item i is cache_idx.0 + i
+	cache:      RefCell<Vec<SegOffset>>,
 }
 
 impl<'s> SpanMapModel<'s> {
 	fn new(spanmap: &'s SpanMap) -> Self {
 		Self {
 			spanmap,
-			cache_ea:  Cell::new((0, 0)),
-			cache_idx: Cell::new((0, 0)),
-			cache:     RefCell::new(vec![0; CACHE_LEN]),
+			cache_offs:  Cell::new((SegOffset(0), SegOffset(0))),
+			cache_idx: Cell::new((ModelRow(0), ModelRow(0))),
+			cache:     RefCell::new(vec![SegOffset(0); CACHE_LEN]),
 		}
 	}
 
-	fn ensure_cached(&self, idx: usize) {
+	fn ensure_cached(&self, idx: ModelRow) {
 		let (start_idx, end_idx) = self.cache_idx.get();
 
 		if idx >= start_idx && idx < end_idx {
 			// yay!
-			println!("cache hit! {} in [{} .. {})", idx, start_idx, end_idx);
+			println!("cache hit! {} in [{} .. {})", idx.0, start_idx.0, end_idx.0);
 			return;
 		}
 
@@ -101,15 +131,15 @@ impl<'s> SpanMapModel<'s> {
 
 		println!("cache miss!");
 		// cache is empty; gotta refill
-		let new_start_idx = idx.saturating_sub(CACHE_DISTANCE);
-		let new_end_idx   = self.spanmap.spans.len().min(idx + CACHE_DISTANCE);
+		let new_start_idx = idx.0.saturating_sub(CACHE_PREFETCH_DISTANCE);
+		let new_end_idx   = self.spanmap.spans.len().min(idx.0 + CACHE_PREFETCH_DISTANCE);
 
 		println!("  caching indexes [{} .. {})", new_start_idx, new_end_idx);
 
 		// get an iterator that brackets the items [new_start_idx, new_end_idx)
 		let mut iter = self.bracket(new_start_idx, new_end_idx);
 
-		// now we need to find the EAs and put them in the cache
+		// now we need to find the offsets and put them in the cache
 		let num_spans = iter.len();
 		assert!(num_spans > 0);
 		assert!(num_spans <= CACHE_LEN);
@@ -121,20 +151,20 @@ impl<'s> SpanMapModel<'s> {
 		}
 
 		// and finally update our cached ranges
-		let new_start_ea = cache[0];
-		let new_end_ea = cache[num_spans - 1];
+		let new_start_offs = cache[0];
+		let new_end_offs = cache[num_spans - 1];
 
-		println!("  cached EAs [{:04X} .. {:04X}]", new_start_ea, new_end_ea);
+		println!("  cached segoffsets [{:04X} .. {:04X}]", new_start_offs.0, new_end_offs.0);
 
-		self.cache_idx.set((new_start_idx, new_end_idx));
-		self.cache_ea.set((new_start_ea, new_end_ea));
+		self.cache_idx.set((ModelRow(new_start_idx), ModelRow(new_end_idx)));
+		self.cache_offs.set((new_start_offs, new_end_offs));
 	}
 
 	// takes the new start and end index. returns an iterator whose first item is the start_idx'th
 	// item in the spanmap and whose last item is the `end_idx-1`th item
 	//
 	// WARNING: O(n) operation
-	fn bracket(&self, start_idx: usize, end_idx: usize) -> BTreeIter<'_, usize, &'static str> {
+	fn bracket(&self, start_idx: usize, end_idx: usize) -> BTreeIter<'_, SegOffset, String> {
 		let mut ret = self.spanmap.spans.iter();
 
 		for _ in 0 .. start_idx {
@@ -151,15 +181,15 @@ impl<'s> SpanMapModel<'s> {
 		ret
 	}
 
-	fn get_nth_span(&self, n: usize) -> (usize, &'static str) {
+	fn get_nth_span(&self, n: ModelRow) -> (SegOffset, &str) {
 		self.ensure_cached(n);
 		let (start_idx, end_idx) = self.cache_idx.get();
 		let cache = self.cache.borrow();
 
 		assert!(n >= start_idx);
 		assert!(n < end_idx);
-		let ea = cache[n - start_idx];
-		(ea, self.spanmap.spans.get(&ea).unwrap())
+		let segoffs = cache[(n - start_idx).0];
+		(segoffs, self.spanmap.spans.get(&segoffs).unwrap())
 	}
 }
 
@@ -179,11 +209,13 @@ impl<'s> Model for SpanMapModel<'s> {
 
 		println!("row_data {}/{}", row, self.row_count());
 
-		let (ea, text) = self.get_nth_span(row);
+		let row = ModelRow(row);
+
+		let (segoffs, text) = self.get_nth_span(row);
 		Some(CodeViewData {
-			text: format!("[{}]\n{}", row, text).into(),
+			text: format!("[{}]\n{}", row.0, text).into(),
 			seg: 0,
-			offs: TryInto::<u32>::try_into(ea).unwrap().try_into().unwrap(),
+			offs: TryInto::<u32>::try_into(segoffs.0).unwrap().try_into().unwrap(),
 		})
 	}
 

@@ -1,6 +1,26 @@
 
 ---
 
+## CodeView model caching scheme
+
+Currently it caches a number of blocks around the requested SpanIndex, and they all have to be contiguous, This is mostly fine for scrolling up and down (except for the fact that I don't handle incremental updates i.e. remove the last n and insert n new ones at start), but I can imagine ni practice having to bounce around a lot (go to a label, then hit back, etc.) which would invalidate the cache constantly.
+
+What if instead, it just keeps a set of (SpanIndex => EA) where each one can be evicted individually?
+
+On a cache miss we can efficiently prefetch items around the miss row, like we do now, but it doesn't have to evict *everything* from the cache
+
+This also handles scrolling since anything around the new scrolled-to row will either already be in the cache or get brought in.
+
+And when the underlying spanmap changes, we evict anything whose EA is >= the location of the change, and call `row_changed` to indicate they were changed.
+
+Eviction policy?
+
+- LRU is good when misses are costly. but it's not *that* costly to do this translation... we're just trying to avoid keeping a gigantic mapping vec where half of it needs to be rewritten on every change to the spanmap
+- random replacement comes within 10% of LRU, BUUUUUUT
+	- the things within a certain delta of the last-requested row should NOT be evicted
+
+---
+
 ## Slint ListView jump-to-item implementation/PR
 
 - `slint::internal::core::model::Repeater::ensure_updated_listview`
