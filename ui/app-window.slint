@@ -55,14 +55,14 @@ export global Host {
 	// --------------------------------------------------------------------------------------------
 	// Callbacks
 
-    // The "File > Open" menu item was selected.
+	// The "File > Open" menu item was selected.
 	callback file-open;
 
-    // Converts from an offset into the current segment into a span index; used to seek to a
-    // specific location in the code view.
+	// Converts from an offset into the current segment into a span index; used to seek to a
+	// specific location in the code view.
 	callback offset-to-idx(int) -> int;
 
-    // for testing
+	// for testing
 	file-open => { debug("Open a file!"); };
 }
 
@@ -242,7 +242,7 @@ export component AdiFE inherits Window {
 
 			jump-to(seg, offs) => {
 				debug("Jump to location \{seg}:\{offs}");
-                // TODO: listing should know which segment it's viewing
+				// TODO: listing should know which segment it's viewing
 				listing.bring-into-view(offs);
 			}
 		}

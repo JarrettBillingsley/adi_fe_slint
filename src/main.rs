@@ -31,26 +31,14 @@ unsafe fn make_static<'a, T: ?Sized>(t: &'a T) -> &'static T {
 }
 
 fn generate_test_names() -> Vec<NameListData> {
-	let mut names: Vec<NameListData> = vec![];
-
-	names.extend(TEST_DATA.iter().map(|(offs, _)| {
+	TEST_DATA.iter().map(|(offs, _)| {
 		NameListData {
 			name: format!("PRG0_loc_{:04X}", offs).into(),
 			seg:  0,
 			// I doubt any offset is ever gonna be > i32::MAX buuuuut...
 			offs: TryInto::<u32>::try_into(*offs).unwrap().try_into().unwrap(),
 		}
-	}));
-
-	names.extend((0 .. 1000).map(|n| {
-		NameListData {
-			name: format!("loc_{:04X}", n * 4).into(),
-			seg:  0,
-			offs: n * 4,
-		}
-	}));
-
-	names
+	}).collect()
 }
 
 struct SpanMap {
@@ -193,7 +181,7 @@ impl<'s> Model for SpanMapModel<'s> {
 
 		let (ea, text) = self.get_nth_span(row);
 		Some(CodeViewData {
-			text: format!("[{}] loc_{:04X}:\n{}", row, ea, text).into(),
+			text: format!("[{}]\n{}", row, text).into(),
 			seg: 0,
 			offs: TryInto::<u32>::try_into(ea).unwrap().try_into().unwrap(),
 		})

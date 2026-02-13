@@ -80,6 +80,7 @@ they will only be connected to each other through channels, no refs or ownership
 - **BUT** anything custom makes it dead slow
 	- it seems like there is native-code magic to make `ListView` work and it's special-cased for *some* widgets but not all (probably for those with native implementations)
 	- maybe????????????????? idk
+- **WELL** I tested it with some real data with 2703 custom items and it still worked fine
 
 ---
 
