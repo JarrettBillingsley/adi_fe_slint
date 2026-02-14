@@ -55,6 +55,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 	{
 		let backend = backend.clone();
+		window.global::<Host>().on_testing_split_code(move |segid, offset| {
+			let ea = EA::new(SegId(segid as u16), offset as usize);
+			backend.testing_split_code(ea);
+		});
+	}
+
+	{
+		let backend = backend.clone();
 		window.global::<Host>().on_ea_to_idx(move |segid, offset| {
 			let ea = EA::new(SegId(segid as u16), offset as usize);
 			let idx = backend.get_span_index_from_ea(ea);
@@ -76,7 +84,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 						use SegmentChangedEvent::*;
 						match ev {
-							Add { .. } => {} // TODO
+							Add { new_num_spans } => { cvm.span_added(idx, new_num_spans); }
 							Remove { .. } => {} // TODO
 							Change => { cvm.span_changed(idx); }
 						}

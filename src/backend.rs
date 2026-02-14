@@ -82,6 +82,9 @@ pub enum BackendCommand {
 
 	/// FOR TESTING: "change" some code to test the UI
 	TestingChangeCode { ea: EA },
+
+	/// FOR TESTING: split a piece of code (if possible) to test the UI
+	TestingSplitCode { ea: EA },
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -135,6 +138,10 @@ impl Backend {
 
 	pub fn testing_change_code(&self, ea: EA) {
 		self.send(BackendCommand::TestingChangeCode { ea });
+	}
+
+	pub fn testing_split_code(&self, ea: EA) {
+		self.send(BackendCommand::TestingSplitCode { ea });
 	}
 
 	fn send_and_get<Ret>(&self, f: impl FnOnce(OneshotSender<Ret>) -> BackendCommand) -> Ret {
@@ -213,8 +220,21 @@ impl BackendThread {
 				TestingChangeCode { ea } => {
 					assert!(ea.seg() == SegId(0));
 					let idx = spanmap.testing_change_code(SegOffset(ea.offs()));
-					self.event(BackendEvent::SegmentChanged	{
+					self.event(BackendEvent::SegmentChanged {
 						ea, idx, ev: SegmentChangedEvent::Change });
+				}
+				TestingSplitCode { ea } => {
+					assert!(ea.seg() == SegId(0));
+					if let Some((old_idx, new_offs, new_idx)) =
+					spanmap.testing_split_code(SegOffset(ea.offs())) {
+						self.event(BackendEvent::SegmentChanged {
+							ea, idx: old_idx, ev: SegmentChangedEvent::Change });
+						self.event(BackendEvent::SegmentChanged {
+							ea: EA::new(SegId(0), new_offs.0),
+							idx: new_idx,
+							ev: SegmentChangedEvent::Add { new_num_spans: spanmap.len() }
+						});
+					}
 				}
 			}
 		}

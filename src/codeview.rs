@@ -1,6 +1,6 @@
 
 use std::collections::{ HashMap };
-use std::cell::{ RefCell };
+use std::cell::{ Cell, RefCell };
 use std::rc::{ Rc };
 
 use log::*;
@@ -27,7 +27,7 @@ const CACHE_PREFETCH_DISTANCE: usize = 15;
 pub struct CodeViewModel {
 	backend:     Rc<Backend>,
 	seg:         SegId,
-	spanmap_len: usize,
+	spanmap_len: Cell<usize>,
 
 	/// cache maps from [`SpanIndex`] to [`SegOffset`].
 	cache: RefCell<HashMap<SpanIndex, SegOffset>>,
@@ -37,7 +37,7 @@ pub struct CodeViewModel {
 
 impl CodeViewModel {
 	pub fn new(seg: SegId, backend: Rc<Backend>) -> Self {
-		let spanmap_len = backend.get_num_spans(seg);
+		let spanmap_len = Cell::new(backend.get_num_spans(seg));
 		Self {
 			backend,
 			seg,
@@ -93,7 +93,7 @@ impl CodeViewModel {
 
 		// cache is empty; gotta refill
 		let new_start_idx = idx.0.saturating_sub(CACHE_PREFETCH_DISTANCE);
-		let new_end_idx   = self.spanmap_len.min(idx.0 + CACHE_PREFETCH_DISTANCE + 1);
+		let new_end_idx   = self.spanmap_len.get().min(idx.0 + CACHE_PREFETCH_DISTANCE + 1);
 
 		debug!("  caching indexes [{} .. {})", new_start_idx, new_end_idx);
 
@@ -135,13 +135,18 @@ impl CodeViewModel {
 		// this will trigger `row_data` to be called which will pull it back in.
 		self.notify.row_changed(row.0);
 	}
+
+	pub fn span_added(&self, row: SpanIndex, new_num_spans: usize) {
+		self.spanmap_len.set(new_num_spans);
+		self.notify.row_added(row.0, 1);
+	}
 }
 
 impl Model for CodeViewModel {
 	type Data = CodeViewData;
 
 	fn row_count(&self) -> usize {
-		self.spanmap_len
+		self.spanmap_len.get()
 	}
 
 	fn row_data(&self, row: usize) -> Option<Self::Data> {

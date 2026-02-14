@@ -46,6 +46,20 @@ impl From<SegOffset> for i32 {
 	}
 }
 
+impl core::ops::Add<usize> for SegOffset {
+	type Output = Self;
+	#[inline] fn add(self, other: usize) -> Self {
+		SegOffset(self.0 + other)
+	}
+}
+
+impl core::ops::Sub<SegOffset> for SegOffset {
+	type Output = Self;
+	#[inline] fn sub(self, other: SegOffset) -> Self {
+		SegOffset(self.0 - other.0)
+	}
+}
+
 // ------------------------------------------------------------------------------------------------
 // (fake) SpanMap
 // ------------------------------------------------------------------------------------------------
@@ -54,7 +68,7 @@ impl From<SegOffset> for i32 {
 pub struct SpanMap {
 	// seg:   u16,
 	spans: BTreeMap<SegOffset, String>,
-	// end:   usize,
+	end:   usize,
 }
 
 impl SpanMap {
@@ -65,7 +79,7 @@ impl SpanMap {
 				.iter()
 				.map(|&(offs, text)| (SegOffset(offs), String::from(text)))
 				.collect(),
-			// end: 0x10000,
+			end: 0x10000,
 		}
 	}
 
@@ -87,6 +101,46 @@ impl SpanMap {
 	pub fn testing_change_code(&mut self, offs: SegOffset) -> SpanIndex {
 		self.spans.get_mut(&offs).unwrap().push_str("\nhi");
 		self.offset_to_idx(offs)
+	}
+
+	// returns (old_idx, new_offs, new_idx)
+	pub fn testing_split_code(&mut self, old_offs: SegOffset)
+	-> Option<(SpanIndex, SegOffset, SpanIndex)> {
+		let mut rest = self.spans.range(old_offs ..);
+		let (_, old_code) = rest.next().unwrap();
+
+		// get the offset of the span after this one, or the end of the segment if there isn't one
+		let next_offs = match rest.next() {
+			Some((offs, _)) => *offs,
+			None            => SegOffset(self.end),
+		};
+
+		// if the difference between this span's offset and the next span's offset is at least 2,
+		// and there are at least 2 lines in this span, we can split it.
+		let offs_delta = next_offs - old_offs;
+		if offs_delta.0 >= 2 {
+			let num_lines = old_code.lines().count();
+
+			if num_lines >= 2 {
+				// eyyyyyyy splitting time
+				let old_num_lines = num_lines / 2;
+
+				let old_size = offs_delta.0 / 2;
+				let new_offs = old_offs + old_size;
+
+				// I don't care if this is efficient.
+				let mut lines_iter = old_code.lines();
+				let old_code = (&mut lines_iter).take(old_num_lines).collect::<Vec<_>>().join("\n");
+				let new_code = lines_iter.collect::<Vec<_>>().join("\n");
+
+				*self.spans.get_mut(&old_offs).unwrap() = old_code;
+				self.spans.insert(new_offs, new_code);
+
+				return Some((self.offset_to_idx(old_offs), new_offs, self.offset_to_idx(new_offs)));
+			}
+		}
+
+		None
 	}
 
 	// pub fn iter(&self) -> BTreeIter<'_, SegOffset, String> {
