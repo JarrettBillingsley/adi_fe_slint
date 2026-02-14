@@ -47,6 +47,12 @@ impl CodeViewModel {
 		}
 	}
 
+	fn evict_row(&self, row: SpanIndex) {
+		if self.cache.borrow_mut().remove(&row).is_some() {
+			debug!("  evicting row {}", row.0);
+		}
+	}
+
 	/// ensure that the cache has enough space to insert `num_spans` items, by evicting old items,
 	/// but do not evict any items within `CACHE_PREFETCH_DISTANCE` of `keep_around`.
 	fn ensure_cache_has_space_for(&self, num_spans: usize, keep_around: SpanIndex) {
@@ -130,14 +136,17 @@ impl CodeViewModel {
 
 	pub fn span_changed(&self, row: SpanIndex) {
 		// if the row is currently cached, evict it.
-		self.cache.borrow_mut().remove(&row);
+		self.evict_row(row);
 
 		// this will trigger `row_data` to be called which will pull it back in.
 		self.notify.row_changed(row.0);
 	}
 
 	pub fn span_added(&self, row: SpanIndex, new_num_spans: usize) {
+		// update the cached spanmap length
 		self.spanmap_len.set(new_num_spans);
+
+		// and let everyone else know.
 		self.notify.row_added(row.0, 1);
 	}
 }
