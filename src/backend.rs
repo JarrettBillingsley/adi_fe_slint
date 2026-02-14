@@ -41,11 +41,9 @@ pub enum BackendEvent {
 		ev: SegmentChangedEvent,
 	},
 
-	/// Automatic analysis started. It won't respond to commands until the automatic analysis ends.
-	AutoAnalysisStarted,
-
-	/// Automatic analysis ended.
-	AutoAnalysisEnded,
+	/// Automatic analysis started (when `true`) or ended (when `false`). It won't respond to
+	/// commands until the automatic analysis ends.
+	AutoAnalysisStatus(bool),
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -201,9 +199,9 @@ impl BackendThread {
 					use std::thread;
 					use std::time::{ Duration };
 
-					self.event(BackendEvent::AutoAnalysisStarted);
+					self.event(BackendEvent::AutoAnalysisStatus(true));
 					thread::sleep(Duration::from_millis(3000));
-					self.event(BackendEvent::AutoAnalysisEnded);
+					self.event(BackendEvent::AutoAnalysisStatus(false));
 				}
 			}
 		}

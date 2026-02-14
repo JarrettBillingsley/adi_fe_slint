@@ -65,14 +65,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 						info!("segment changed {:?} {:?} {:?}", ea, idx, ev);
 					}
 
-					BackendEvent::AutoAnalysisStarted => {
-						info!("auto-analysis started");
-						window_.global::<Host>().set_autoanalysis_running(true);
-					}
-
-					BackendEvent::AutoAnalysisEnded => {
-						info!("auto-analysis ended");
-						window_.global::<Host>().set_autoanalysis_running(false);
+					BackendEvent::AutoAnalysisStatus(running) => {
+						if running {
+							info!("auto-analysis started");
+						} else {
+							info!("auto-analysis ended");
+						}
+						window_.global::<Host>().set_autoanalysis_running(running);
 					}
 				}
 			}
