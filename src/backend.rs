@@ -3,6 +3,7 @@
 use std::sync::mpsc::{ Sender, Receiver, channel };
 use std::thread::{ Builder as ThreadBuilder };
 
+use log::*;
 use oneshot::{ Sender as OneshotSender, channel as oneshot_channel };
 
 use adi::{ EA, SegId };
@@ -141,11 +142,10 @@ impl BackendThread {
 		let spanmap = SpanMap::new_dummy();
 
 		for command in self.command_rx.iter() {
-			log::debug!("command: {:?}", command);
-
 			use BackendCommand::*;
 			match command {
 				GetAllNames { tx } => {
+					trace!("GetAllNames");
 					// TODO: temporary
 					let response = TEST_DATA.iter().map(|&(offs, _)| {
 						(EA::new(SegId(0), offs), format!("PRG0_loc_{:04X}", offs).into())
@@ -154,11 +154,13 @@ impl BackendThread {
 					respond(tx, response);
 				}
 				GetNumSpans { seg, tx } => {
+					trace!("GetNumSpans {:?}", seg);
 					// TODO: temporary
 					assert!(seg == SegId(0));
 					respond(tx, spanmap.len());
 				}
 				GetSpanRangeEAs { seg, start_idx, end_idx, tx } => {
+					trace!("GetSpanRangeEAs {:?}:[{}, {})", seg, start_idx, end_idx);
 					// TODO: temporary
 					assert!(seg == SegId(0));
 					let response = spanmap.bracket(start_idx, end_idx)
@@ -168,11 +170,13 @@ impl BackendThread {
 					respond(tx, response);
 				}
 				GetSpanIndexFromEA { ea, tx } => {
+					trace!("GetSpanIndexFromEA {:?}", ea);
 					// TODO: temporary
 					assert!(ea.seg() == SegId(0));
 					respond(tx, spanmap.offset_to_idx(SegOffset(ea.offs())).into());
 				}
 				GetRenderedSpan { ea, tx } => {
+					trace!("GetRenderedSpan {:?}", ea);
 					// TODO: temporary
 					assert!(ea.seg() == SegId(0));
 					respond(tx, spanmap.span_at(SegOffset(ea.offs())).into());

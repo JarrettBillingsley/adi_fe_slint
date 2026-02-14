@@ -1,13 +1,17 @@
 
 use std::collections::{ HashMap };
 use std::cell::{ RefCell };
+use std::rc::{ Rc };
 
 use log::*;
 
 use slint::{ Model, ModelTracker };
 
+use adi::{ EA, SegId };
+
 use crate::ui::{ CodeViewData };
-use crate::dummy_spanmap::{ SpanMap, SpanIndex, SegOffset };
+use crate::dummy_spanmap::{ SpanIndex, SegOffset };
+use crate::backend::{ Backend };
 
 // ------------------------------------------------------------------------------------------------
 // CodeViewModel
@@ -20,17 +24,22 @@ const CACHE_CAPACITY: usize = 100;
 /// when a row is requested, how many items before/after that row will be prefetched
 const CACHE_PREFETCH_DISTANCE: usize = 15;
 
-pub struct CodeViewModel<'s> {
-	spanmap: &'s SpanMap,
+pub struct CodeViewModel {
+	backend:     Rc<Backend>,
+	seg:         SegId,
+	spanmap_len: usize,
 
 	/// cache maps from [`SpanIndex`] to [`SegOffset`].
 	cache: RefCell<HashMap<SpanIndex, SegOffset>>,
 }
 
-impl<'s> CodeViewModel<'s> {
-	pub fn new(spanmap: &'s SpanMap) -> Self {
+impl CodeViewModel {
+	pub fn new(seg: SegId, backend: Rc<Backend>) -> Self {
+		let spanmap_len = backend.get_num_spans(seg);
 		Self {
-			spanmap,
+			backend,
+			seg,
+			spanmap_len,
 			cache: RefCell::new(HashMap::with_capacity(CACHE_CAPACITY)),
 		}
 	}
@@ -81,15 +90,16 @@ impl<'s> CodeViewModel<'s> {
 
 		// cache is empty; gotta refill
 		let new_start_idx = idx.0.saturating_sub(CACHE_PREFETCH_DISTANCE);
-		let new_end_idx   = self.spanmap.len().min(idx.0 + CACHE_PREFETCH_DISTANCE + 1);
+		let new_end_idx   = self.spanmap_len.min(idx.0 + CACHE_PREFETCH_DISTANCE + 1);
 
 		debug!("  caching indexes [{} .. {})", new_start_idx, new_end_idx);
 
 		// get an iterator that brackets the items [new_start_idx, new_end_idx)
-		let mut iter = self.spanmap.bracket(new_start_idx, new_end_idx);
+
+		let eas = self.backend.get_span_range_eas(self.seg, new_start_idx, new_end_idx);
 
 		// now we need to find the offsets and put them in the cache
-		let num_spans = iter.len();
+		let num_spans = eas.len();
 		assert!(num_spans > 0);
 
 		// this over-evicts when scrolling; many of the items within the range are already in the
@@ -100,7 +110,7 @@ impl<'s> CodeViewModel<'s> {
 		let mut cache = self.cache.borrow_mut();
 
 		for i in 0 .. num_spans {
-			cache.insert(SpanIndex(new_start_idx + i), *iter.next().unwrap().0);
+			cache.insert(SpanIndex(new_start_idx + i), SegOffset(eas[i].offs()));
 		}
 
 		drop(cache); // no more mut
@@ -108,17 +118,19 @@ impl<'s> CodeViewModel<'s> {
 		*self.cache.borrow().get(&idx).unwrap()
 	}
 
-	fn get_nth_span(&self, n: SpanIndex) -> (SegOffset, &str) {
+	fn render_nth_span(&self, n: SpanIndex) -> (SegOffset, String) {
 		let segoffs = self.ensure_cached(n);
-		(segoffs, self.spanmap.span_at(segoffs))
+		let ea = EA::new(self.seg, segoffs.0);
+		let rendered = self.backend.get_rendered_span(ea);
+		(segoffs, rendered)
 	}
 }
 
-impl<'s> Model for CodeViewModel<'s> {
+impl Model for CodeViewModel {
 	type Data = CodeViewData;
 
 	fn row_count(&self) -> usize {
-		self.spanmap.len()
+		self.spanmap_len
 	}
 
 	fn row_data(&self, row: usize) -> Option<Self::Data> {
@@ -128,7 +140,7 @@ impl<'s> Model for CodeViewModel<'s> {
 			return None;
 		}
 
-		let (segoffs, text) = self.get_nth_span(SpanIndex(row));
+		let (segoffs, text) = self.render_nth_span(SpanIndex(row));
 		Some(CodeViewData {
 			text: format!("[{}]\n{}", row, text).into(),
 			seg: 0,

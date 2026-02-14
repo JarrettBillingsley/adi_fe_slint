@@ -19,7 +19,7 @@ mod ui;
 
 use backend::{ Backend };
 use codeview::{ CodeViewModel };
-use dummy_spanmap::{ SpanMap, SegOffset };
+use dummy_spanmap::{ SegOffset };
 use ui::*;
 
 // ------------------------------------------------------------------------------------------------
@@ -29,14 +29,9 @@ use ui::*;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
 	setup_logging(LevelFilter::Trace)?;
 
-	let backend = Backend::on_new_thread();
+	let backend = Rc::new(Backend::on_new_thread());
 
 	let window = AdiFE::new().unwrap();
-
-	// TODO: call these
-	// backend.get_num_spans()
-	// backend.get_span_range_eas()
-	// backend.get_rendered_span()
 
 	// TODO: uhhhhh how do we actually wait for events from the backend?
 	// also should that be more like a tokio::sync::broadcast channel? but that waits until
@@ -47,8 +42,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 	let names = generate_test_names(backend.get_all_names());
 	window.global::<Host>().set_namelist_model(ModelRc::new(VecModel::from(names)));
 
-	let sm = SpanMap::new_dummy();
-	let cvm = Rc::new(CodeViewModel::new(unsafe { make_static(&sm) }));
+	let cvm = Rc::new(CodeViewModel::new(SegId(0), backend.clone()));
 	window.global::<Host>().set_codeview_model(ModelRc::from(cvm.clone()));
 
 	window.global::<Host>().on_ea_to_idx(move |segid, offset| {
@@ -75,10 +69,6 @@ fn setup_logging(max_level: LevelFilter) -> Result<(), SetLoggerError> {
 		.set_level_padding(LevelPadding::Right)
 		.build();
 	TermLogger::init(max_level, log_config, TerminalMode::Mixed, ColorChoice::Always)
-}
-
-unsafe fn make_static<'a, T: ?Sized>(t: &'a T) -> &'static T {
-	unsafe { core::mem::transmute(t) }
 }
 
 fn generate_test_names(names: Vec<(EA, String)>) -> Vec<NameListData> {
