@@ -1,6 +1,6 @@
 #![allow(unused)]
 
-use std::sync::mpsc::{ Sender, Receiver, channel };
+use std::sync::mpsc::{ Sender, Receiver, channel, TryIter as ChanTryIter };
 use std::thread::{ Builder as ThreadBuilder };
 
 use log::*;
@@ -17,7 +17,7 @@ use crate::test_data::{ TEST_DATA };
 
 /// Kinds of changes that occur on a segment's span map.
 #[non_exhaustive]
-#[derive(Copy, Clone)]
+#[derive(Debug, Copy, Clone)]
 pub enum SegmentChangedEvent {
 	/// This is a new span.
 	Add,
@@ -78,6 +78,9 @@ pub enum BackendCommand {
 
 	/// Renders a span at the given EA into a form displayable in the UI.
 	GetRenderedSpan { ea: EA, tx: OneshotSender<RenderedSpan> },
+
+	/// FOR TESTING: fake an auto-analysis to test the thread blocking behavior
+	TestingFakeAutoAnalysis,
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -119,6 +122,14 @@ impl Backend {
 
 	pub fn get_rendered_span(&self, ea: EA) -> RenderedSpan {
 		self.send_and_get(|tx| BackendCommand::GetRenderedSpan { ea, tx })
+	}
+
+	pub fn pending_events(&self) -> ChanTryIter<'_, BackendEvent> {
+		self.event_rx.try_iter()
+	}
+
+	pub fn testing_fake_autoanalysis(&self) {
+		self.command_tx.send(BackendCommand::TestingFakeAutoAnalysis).expect("backend crashed??");
 	}
 
 	fn send_and_get<Ret>(&self, f: impl FnOnce(OneshotSender<Ret>) -> BackendCommand) -> Ret {
@@ -181,8 +192,21 @@ impl BackendThread {
 					assert!(ea.seg() == SegId(0));
 					respond(tx, spanmap.span_at(SegOffset(ea.offs())).into());
 				}
+
+				TestingFakeAutoAnalysis => {
+					use std::thread;
+					use std::time::{ Duration };
+
+					self.event(BackendEvent::AutoAnalysisStarted);
+					thread::sleep(Duration::from_millis(3000));
+					self.event(BackendEvent::AutoAnalysisEnded);
+				}
 			}
 		}
+	}
+
+	fn event(&self, ev: BackendEvent) {
+		self.event_tx.send(ev).expect("UI thread crashed??");
 	}
 }
 

@@ -1,8 +1,9 @@
 
 ## TODO
 
-- rearchitect around the multithreaded arch described below
 - add model change support to `CodeViewModel`
+- make a custom `NameListModel` instead of just using `VecModel` to support partial updates
+- there's a lot of boilerplate and repetition in `backend.rs`. is there some crate to automate the generation of this kind of channel-based binding?
 
 ---
 

@@ -1,7 +1,7 @@
 import "../resources/consolab.ttf";
 
-import { Palette, Button, ListView, StandardListView, VerticalBox, StyleMetrics, ScrollView }
-	from "std-widgets.slint";
+import { Palette, Button, ListView, StandardListView, VerticalBox, StyleMetrics, ScrollView,
+	Spinner } from "std-widgets.slint";
 
 // ------------------------------------------------------------------------------------------------
 // Host interface
@@ -25,6 +25,8 @@ export struct CodeViewData {
 export global Host {
 	// --------------------------------------------------------------------------------------------
 	// Properties
+
+	in-out property<bool> autoanalysis-active;
 
 	in-out property<[NameListData]> namelist-model: [
 		// testing data, actually filled in by host app
@@ -64,6 +66,12 @@ export global Host {
 
 	// for testing
 	file-open => { debug("Open a file!"); };
+
+	// Tell the host to check for events from the backend. Fired at regular intervals on a timer.
+	callback check-events;
+
+	/// Tell the host to trigger a fake autoanalysis, for testing.
+	callback testing-fake-autoanalysis;
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -230,40 +238,83 @@ component VSplitter inherits TouchArea {
 }
 
 export component AdiFE inherits Window {
-	// --------------------------------------------------------------------------------------------
-	// Main layout
-
 	min-width:         800px;
 	min-height:        600px;
 	preferred-width:  1100px;
 	preferred-height:  750px;
 	title:             "ADI";
 
-	Rectangle {
-		namelist := NameList {
-			x: 0;
-			width: self.preferred-width;
+	// --------------------------------------------------------------------------------------------
+	// Callbacks
 
-			jump-to(seg, offs) => {
-				debug("Jump to location \{seg}:\{offs}");
-				// TODO: listing should know which segment it's viewing
-				listing.bring-into-view(offs);
+	// these WOULD be in Host but Slint doesn't support that direction of callback binding for now
+
+	// called when autoanalysis starts.
+	callback autoanalysis-started;
+
+	// called when autoanalysis ends.
+	callback autoanalysis-ended;
+
+	// --------------------------------------------------------------------------------------------
+	// Event polling
+
+	event-timer := Timer {
+		interval: 0.1s;
+		running: true;
+		triggered => {
+			Host.check-events();
+		}
+	}
+
+	// --------------------------------------------------------------------------------------------
+	// Main layout
+
+	VerticalLayout {
+		HorizontalLayout {
+			alignment: start;
+			padding: 10px;
+			spacing: 10px;
+
+			Button {
+				text: "Test Autoanalysis";
+
+				clicked => {
+					Host.testing-fake-autoanalysis();
+				}
+			}
+
+			analysis-spinner := Spinner {
+				indeterminate: true;
+				visible: Host.autoanalysis-active;
 			}
 		}
 
-		splitter := VSplitter {
-			x: namelist.x + namelist.width;
-			moved => {
-				namelist.width =
-					clamp(self.x + self.mouse-x - self.pressed-x,
-						namelist.min-width,
-						namelist.max-width);
-			}
-		}
+		Rectangle {
+			namelist := NameList {
+				x: 0;
+				width: self.preferred-width;
 
-		listing := CodeView {
-			x: splitter.x + splitter.width;
-			width: root.width - self.x;
+				jump-to(seg, offs) => {
+					debug("Jump to location \{seg}:\{offs}");
+					// TODO: listing should know which segment it's viewing
+					listing.bring-into-view(offs);
+				}
+			}
+
+			splitter := VSplitter {
+				x: namelist.x + namelist.width;
+				moved => {
+					namelist.width =
+						clamp(self.x + self.mouse-x - self.pressed-x,
+							namelist.min-width,
+							namelist.max-width);
+				}
+			}
+
+			listing := CodeView {
+				x: splitter.x + splitter.width;
+				width: root.width - self.x;
+			}
 		}
 	}
 

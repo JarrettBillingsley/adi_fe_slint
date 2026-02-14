@@ -17,7 +17,7 @@ mod dummy_spanmap;
 mod test_data;
 mod ui;
 
-use backend::{ Backend };
+use backend::{ Backend, BackendEvent };
 use codeview::{ CodeViewModel };
 use dummy_spanmap::{ SegOffset };
 use ui::*;
@@ -30,14 +30,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 	setup_logging(LevelFilter::Trace)?;
 
 	let backend = Rc::new(Backend::on_new_thread());
-
-	let window = AdiFE::new().unwrap();
-
-	// TODO: uhhhhh how do we actually wait for events from the backend?
-	// also should that be more like a tokio::sync::broadcast channel? but that waits until
-	// all receivers have received it... maybe more like a publish/subscribe model?
-	// single-producer, multi-consumer, but it's fire-and-forget, it's not the end of the world
-	// if the consumer doesn't see the event instantly
+	let window = Rc::new(AdiFE::new().unwrap());
 
 	let names = generate_test_names(backend.get_all_names());
 	window.global::<Host>().set_namelist_model(ModelRc::new(VecModel::from(names)));
@@ -45,12 +38,46 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 	let cvm = Rc::new(CodeViewModel::new(SegId(0), backend.clone()));
 	window.global::<Host>().set_codeview_model(ModelRc::from(cvm.clone()));
 
-	window.global::<Host>().on_ea_to_idx(move |segid, offset| {
-		let ea = EA::new(SegId(segid as u16), offset as usize);
-		let idx = backend.get_span_index_from_ea(ea);
-		debug!("offset-to-idx: EA 0:{:04X} => {}", offset, idx.0);
-		idx.into()
-	});
+	{
+		let backend = backend.clone();
+		window.global::<Host>().on_testing_fake_autoanalysis(move || {
+			backend.testing_fake_autoanalysis();
+		});
+	}
+
+	{
+		let backend = backend.clone();
+		window.global::<Host>().on_ea_to_idx(move |segid, offset| {
+			let ea = EA::new(SegId(segid as u16), offset as usize);
+			let idx = backend.get_span_index_from_ea(ea);
+			debug!("offset-to-idx: EA 0:{:04X} => {}", offset, idx.0);
+			idx.into()
+		});
+	}
+
+	{
+		let backend = backend.clone();
+		let window_ = window.clone();
+		window.global::<Host>().on_check_events(move || {
+			for event in backend.pending_events() {
+				match event {
+					BackendEvent::SegmentChanged { ea, idx, ev } => {
+						info!("segment changed {:?} {:?} {:?}", ea, idx, ev);
+					}
+
+					BackendEvent::AutoAnalysisStarted => {
+						info!("auto analysis started");
+						window_.global::<Host>().set_autoanalysis_active(true);
+					}
+
+					BackendEvent::AutoAnalysisEnded => {
+						info!("auto analysis ended");
+						window_.global::<Host>().set_autoanalysis_active(false);
+					}
+				}
+			}
+		});
+	}
 
 	window.run()?;
 	Ok(())
