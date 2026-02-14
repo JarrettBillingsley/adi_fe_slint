@@ -103,6 +103,12 @@ impl SpanMap {
 		self.offset_to_idx(offs)
 	}
 
+	pub fn testing_delete_code(&mut self, offs: SegOffset) -> SpanIndex {
+		let ret = self.offset_to_idx(offs);
+		self.spans.remove(&offs);
+		ret
+	}
+
 	// returns (old_idx, new_offs, new_idx)
 	pub fn testing_split_code(&mut self, old_offs: SegOffset)
 	-> Option<(SpanIndex, SegOffset, SpanIndex)> {

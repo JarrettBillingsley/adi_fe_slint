@@ -33,6 +33,7 @@ pub enum SegmentChangedEvent {
 pub enum BackendEvent {
 	/// A segment's span map changed.
 	SegmentChanged {
+		// TODO: is this EA needed?
 		/// The EA of the span which changed.
 		ea: EA,
 		/// The 0-based index of the span which changed.
@@ -85,6 +86,9 @@ pub enum BackendCommand {
 
 	/// FOR TESTING: split a piece of code (if possible) to test the UI
 	TestingSplitCode { ea: EA },
+
+	/// FOR TESTING: delete a piece of code (if possible) to test the UI
+	TestingDeleteCode { ea: EA },
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -142,6 +146,10 @@ impl Backend {
 
 	pub fn testing_split_code(&self, ea: EA) {
 		self.send(BackendCommand::TestingSplitCode { ea });
+	}
+
+	pub fn testing_delete_code(&self, ea: EA) {
+		self.send(BackendCommand::TestingDeleteCode { ea });
 	}
 
 	fn send_and_get<Ret>(&self, f: impl FnOnce(OneshotSender<Ret>) -> BackendCommand) -> Ret {
@@ -235,6 +243,15 @@ impl BackendThread {
 							ev: SegmentChangedEvent::Add { new_num_spans: spanmap.len() }
 						});
 					}
+				}
+				TestingDeleteCode { ea } => {
+					assert!(ea.seg() == SegId(0));
+					let idx = spanmap.testing_delete_code(SegOffset(ea.offs()));
+					self.event(BackendEvent::SegmentChanged {
+						ea,
+						idx,
+						ev: SegmentChangedEvent::Remove { new_num_spans: spanmap.len() }
+					});
 				}
 			}
 		}

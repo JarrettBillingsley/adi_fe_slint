@@ -84,6 +84,9 @@ export global Host {
 
 	/// Tell the host to split some code, for testing.
 	callback testing-split-code(int, int);
+
+	/// Tell the host to delete some code, for testing.
+	callback testing-delete-code(int, int);
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -157,8 +160,13 @@ component CodeViewItem inherits Rectangle {
 		pointer-event(ev) => {
 			if ev.kind == PointerEventKind.up {
 				if ev.button == PointerEventButton.left {
-					debug("clicked on code at \{data.seg}:\{data.offs}");
-					Host.testing-clicked-code(data.seg, data.offs);
+					if ev.modifiers.shift {
+						debug("deleting code at \{data.seg}:\{data.offs}");
+						Host.testing-delete-code(data.seg, data.offs);
+					} else {
+						debug("clicked on code at \{data.seg}:\{data.offs}");
+						Host.testing-clicked-code(data.seg, data.offs);
+					}
 				} else if ev.button == PointerEventButton.right {
 					debug("right-clicked on code at \{data.seg}:\{data.offs}");
 					Host.testing-split-code(data.seg, data.offs);

@@ -137,7 +137,6 @@ impl CodeViewModel {
 	pub fn span_changed(&self, row: SpanIndex) {
 		// if the row is currently cached, evict it.
 		self.evict_row(row);
-
 		// this will trigger `row_data` to be called which will pull it back in.
 		self.notify.row_changed(row.0);
 	}
@@ -148,6 +147,15 @@ impl CodeViewModel {
 
 		// and let everyone else know.
 		self.notify.row_added(row.0, 1);
+	}
+
+	pub fn span_removed(&self, row: SpanIndex, new_num_spans: usize) {
+		// if the row is currently cached, evict it.
+		self.evict_row(row);
+		// update the cached spanmap length
+		self.spanmap_len.set(new_num_spans);
+		// and let everyone else know.
+		self.notify.row_removed(row.0, 1);
 	}
 }
 
