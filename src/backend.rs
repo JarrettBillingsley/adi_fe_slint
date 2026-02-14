@@ -129,13 +129,17 @@ impl Backend {
 	}
 
 	pub fn testing_fake_autoanalysis(&self) {
-		self.command_tx.send(BackendCommand::TestingFakeAutoAnalysis).expect("backend crashed??");
+		self.send(BackendCommand::TestingFakeAutoAnalysis);
 	}
 
 	fn send_and_get<Ret>(&self, f: impl FnOnce(OneshotSender<Ret>) -> BackendCommand) -> Ret {
 		let (tx, rx) = oneshot_channel();
-		self.command_tx.send(f(tx)).expect("backend crashed??");
+		self.send(f(tx));
 		rx.recv().expect("backend crashed??")
+	}
+
+	fn send(&self, cmd: BackendCommand) {
+		self.command_tx.send(cmd).expect("backend crashed??");
 	}
 }
 

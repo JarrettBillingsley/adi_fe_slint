@@ -1,7 +1,7 @@
 import "../resources/consolab.ttf";
 
 import { Palette, Button, ListView, StandardListView, VerticalBox, StyleMetrics, ScrollView,
-	Spinner } from "std-widgets.slint";
+	ProgressIndicator, Spinner } from "std-widgets.slint";
 
 // ------------------------------------------------------------------------------------------------
 // Host interface
@@ -26,7 +26,8 @@ export global Host {
 	// --------------------------------------------------------------------------------------------
 	// Properties
 
-	in-out property<bool> autoanalysis-active;
+	// whether an autoanalysis is currently running.
+	in-out property<bool> autoanalysis-running;
 
 	in-out property<[NameListData]> namelist-model: [
 		// testing data, actually filled in by host app
@@ -43,15 +44,15 @@ export global Host {
 
 	in-out property<[CodeViewData]> codeview-model: [
 		// testing data, actually filled in by host app
-		{ seg: 0, offs: 0,  text: "lda\nsta\nlda\nsta" },
-		{ seg: 0, offs: 4,  text: "aaaaaaaaa" },
-		{ seg: 0, offs: 5,  text: "lda" },
-		{ seg: 0, offs: 6,  text: "sta" },
-		{ seg: 0, offs: 7,  text: "bcc" },
-		{ seg: 0, offs: 8,  text: "jsr" },
-		{ seg: 0, offs: 9,  text: "rts" },
-		{ seg: 0, offs: 10, text: "ld h, l" },
-		{ seg: 0, offs: 11, text: "add b, c" },
+		{ seg: 0, offs: 0,  text: "lda\nsta\nlda\nsta\nlda\nsta" },
+		{ seg: 0, offs: 4,  text: "aaaaaaaaa\naaaaaaaaa\naaaaaaaaa\naaaaaaaaa\naaaaaaaaa\naaaaaaaaa" },
+		{ seg: 0, offs: 5,  text: "lda\nlda\nlda\nlda\nlda\nlda" },
+		{ seg: 0, offs: 6,  text: "sta\nsta\nsta\nsta\nsta\nsta" },
+		{ seg: 0, offs: 7,  text: "bcc\nbcc\nbcc\nbcc\nbcc\nbcc" },
+		{ seg: 0, offs: 8,  text: "jsr\njsr\njsr\njsr\njsr\njsr" },
+		{ seg: 0, offs: 9,  text: "rts\nrts\nrts\nrts\nrts\nrts" },
+		{ seg: 0, offs: 10, text: "ld h, l\nld h, l\nld h, l\nld h, l\nld h, l\nld h, l" },
+		{ seg: 0, offs: 11, text: "add b, c\nadd b, c\nadd b, c\nadd b, c\nadd b, c\nadd b, c" },
 	];
 
 	// --------------------------------------------------------------------------------------------
@@ -72,6 +73,11 @@ export global Host {
 
 	/// Tell the host to trigger a fake autoanalysis, for testing.
 	callback testing-fake-autoanalysis;
+
+	// for debugging
+	testing-fake-autoanalysis => {
+		autoanalysis-running = !autoanalysis-running;
+	}
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -132,12 +138,19 @@ component CodeViewItem inherits Rectangle {
 
 	background: black;
 	height: txt.preferred-height;
-	txt := Text {
-		x: StyleMetrics.layout-padding;
-		text: data.text;
-		font-family: "Consolas";
-		font-size: 12pt;
-		color: white;
+
+	TouchArea {
+		txt := Text {
+			x: StyleMetrics.layout-padding;
+			text: data.text;
+			font-family: "Consolas";
+			font-size: 12pt;
+			color: white;
+		}
+
+		clicked => {
+			debug("clicked on code at \{data.seg}:\{data.offs}");
+		}
 	}
 
 	// init => {
@@ -215,9 +228,40 @@ component CodeView inherits Rectangle {
 			font-weight: 900;
 		}
 		lv := ListView {
+			enabled: !Host.autoanalysis-running;
+
 			for item in model : CodeViewItem {
 				data: item;
 			}
+		}
+	}
+
+	lv-blocker := TouchArea {
+		x: lv.x;
+		y: lv.y;
+		width: lv.width;
+		height: lv.height;
+		visible: Host.autoanalysis-running;
+
+		Rectangle {
+			background: rgba(0, 0, 0, 0.25);
+
+			Spinner {
+				width: 200px;
+				height: 200px;
+				indeterminate: true;
+			}
+
+			Text {
+				text: "Analyzing...";
+				color: white;
+				font-size: 20pt;
+				font-weight: 900;
+			}
+		}
+
+		scroll-event(ev) => {
+			return accept;
 		}
 	}
 }
@@ -271,7 +315,6 @@ export component AdiFE inherits Window {
 
 	VerticalLayout {
 		HorizontalLayout {
-			alignment: start;
 			padding: 10px;
 			spacing: 10px;
 
@@ -283,9 +326,11 @@ export component AdiFE inherits Window {
 				}
 			}
 
-			analysis-spinner := Spinner {
+			ProgressIndicator {
+				height: 20px;
+				horizontal-stretch: 1;
 				indeterminate: true;
-				visible: Host.autoanalysis-active;
+				visible: Host.autoanalysis-running;
 			}
 		}
 

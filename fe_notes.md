@@ -4,6 +4,8 @@
 - add model change support to `CodeViewModel`
 - make a custom `NameListModel` instead of just using `VecModel` to support partial updates
 - there's a lot of boilerplate and repetition in `backend.rs`. is there some crate to automate the generation of this kind of channel-based binding?
+- rather than blocking out the code listing while analysis happens, have a Futures-based response model for backend queries
+	- but that'd involve getting e.g. tokio involved
 
 ---
 

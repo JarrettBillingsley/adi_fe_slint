@@ -66,13 +66,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 					}
 
 					BackendEvent::AutoAnalysisStarted => {
-						info!("auto analysis started");
-						window_.global::<Host>().set_autoanalysis_active(true);
+						info!("auto-analysis started");
+						window_.global::<Host>().set_autoanalysis_running(true);
 					}
 
 					BackendEvent::AutoAnalysisEnded => {
-						info!("auto analysis ended");
-						window_.global::<Host>().set_autoanalysis_active(false);
+						info!("auto-analysis ended");
+						window_.global::<Host>().set_autoanalysis_running(false);
 					}
 				}
 			}
