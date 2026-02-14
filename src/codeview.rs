@@ -1,5 +1,5 @@
 
-use std::collections::{ HashMap, btree_map::Iter as BTreeIter };
+use std::collections::{ HashMap };
 use std::cell::{ RefCell };
 
 use log::*;
@@ -86,7 +86,7 @@ impl<'s> CodeViewModel<'s> {
 		debug!("  caching indexes [{} .. {})", new_start_idx, new_end_idx);
 
 		// get an iterator that brackets the items [new_start_idx, new_end_idx)
-		let mut iter = self.bracket(new_start_idx, new_end_idx);
+		let mut iter = self.spanmap.bracket(new_start_idx, new_end_idx);
 
 		// now we need to find the offsets and put them in the cache
 		let num_spans = iter.len();
@@ -108,30 +108,9 @@ impl<'s> CodeViewModel<'s> {
 		*self.cache.borrow().get(&idx).unwrap()
 	}
 
-	/// takes a start and end index. returns an iterator whose first item is the `start_idx`th item
-	/// in the spanmap and whose last item is the `end_idx-1`th item
-	///
-	/// WARNING: O(n) operation
-	fn bracket(&self, start_idx: usize, end_idx: usize) -> BTreeIter<'_, SegOffset, String> {
-		let mut ret = self.spanmap.iter();
-
-		for _ in 0 .. start_idx {
-			// .unwrap() okay because row_data() ensures the row < spans.len(), and start_idx
-			// is derived from that
-			ret.next().unwrap();
-		}
-
-		for _ in 0 .. (self.spanmap.len() - end_idx) {
-			// again saaaaaafe
-			ret.next_back().unwrap();
-		}
-
-		ret
-	}
-
 	fn get_nth_span(&self, n: SpanIndex) -> (SegOffset, &str) {
 		let segoffs = self.ensure_cached(n);
-		(segoffs, self.spanmap.span_at(segoffs.0))
+		(segoffs, self.spanmap.span_at(segoffs))
 	}
 }
 

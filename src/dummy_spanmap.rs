@@ -80,11 +80,32 @@ impl SpanMap {
 		self.spans.len()
 	}
 
-	pub fn span_at(&self, offs: usize) -> &str {
-		self.spans.get(&SegOffset(offs)).unwrap()
+	pub fn span_at(&self, offs: SegOffset) -> &str {
+		self.spans.get(&offs).unwrap()
 	}
 
-	pub fn iter(&self) -> BTreeIter<'_, SegOffset, String> {
-		self.spans.iter()
+	// pub fn iter(&self) -> BTreeIter<'_, SegOffset, String> {
+	// 	self.spans.iter()
+	// }
+
+	/// takes a start and end index. returns an iterator whose first item is the `start_idx`th item
+	/// in the spanmap and whose last item is the `end_idx-1`th item
+	///
+	/// WARNING: O(n) operation
+	pub fn bracket(&self, start_idx: usize, end_idx: usize) -> BTreeIter<'_, SegOffset, String> {
+		let mut ret = self.spans.iter();
+
+		for _ in 0 .. start_idx {
+			// .unwrap() okay because row_data() ensures the row < spans.len(), and start_idx
+			// is derived from that
+			ret.next().unwrap();
+		}
+
+		for _ in 0 .. (self.spans.len() - end_idx) {
+			// again saaaaaafe
+			ret.next_back().unwrap();
+		}
+
+		ret
 	}
 }

@@ -58,9 +58,9 @@ export global Host {
 	// The "File > Open" menu item was selected.
 	callback file-open;
 
-	// Converts from an offset into the current segment into a span index; used to seek to a
-	// specific location in the code view.
-	callback offset-to-idx(int) -> int;
+	// Converts from an EA (seg, offset) into a span index; used to seek to a specific location in
+	// the code view.
+	callback ea-to-idx(int, int) -> int;
 
 	// for testing
 	file-open => { debug("Open a file!"); };
@@ -152,7 +152,7 @@ component CodeView inherits Rectangle {
 		// we can do model[index]. but we can't index children...
 		// maybe CodeViewData can have a "highlight" bool field?
 		// yes, it can, but then that puts the UI shit into the model, which is Bad.
-		let index = Host.offset-to-idx(offset);
+		let index = Host.ea-to-idx(0, offset);
 
 		if (index < 0 || index >= model.length) {
 			return;

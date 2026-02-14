@@ -1,0 +1,187 @@
+#![allow(unused)]
+
+use std::sync::mpsc::{ Sender, Receiver, channel };
+use std::thread::{ Builder as ThreadBuilder };
+
+use oneshot::{ Sender as OneshotSender, channel as oneshot_channel };
+
+use adi::{ EA, SegId };
+
+use crate::dummy_spanmap::{ SpanMap, SpanIndex, SegOffset };
+use crate::test_data::{ TEST_DATA };
+
+// ------------------------------------------------------------------------------------------------
+// BackendEvent
+// ------------------------------------------------------------------------------------------------
+
+/// Kinds of changes that occur on a segment's span map.
+#[non_exhaustive]
+#[derive(Copy, Clone)]
+pub enum SegmentChangedEvent {
+	/// This is a new span.
+	Add,
+	/// The span was deleted.
+	Remove,
+	/// An existing span was changed in some way.
+	Change,
+}
+
+/// Kinds of events the backend can notify the frontend of.
+#[non_exhaustive]
+#[derive(Copy, Clone)]
+pub enum BackendEvent {
+	/// A segment's span map changed.
+	SegmentChanged {
+		/// The EA of the span which changed.
+		ea: EA,
+		/// The 0-based index of the span which changed.
+		idx: SpanIndex,
+		/// What kind of change it was.
+		ev: SegmentChangedEvent,
+	},
+
+	/// Automatic analysis started. It won't respond to commands until the automatic analysis ends.
+	AutoAnalysisStarted,
+
+	/// Automatic analysis ended.
+	AutoAnalysisEnded,
+}
+
+// ------------------------------------------------------------------------------------------------
+// BackendCommand
+// ------------------------------------------------------------------------------------------------
+
+// TODO: temporary
+type RenderedSpan = String;
+
+/// Things the frontend can tell the backend to do.
+///
+/// `Get___` commands will respond instantly.
+///
+/// Other commands may take a while, and may generate [`BackendEvent`]s.
+#[non_exhaustive]
+#[derive(Debug)]
+pub enum BackendCommand {
+	/// Get all names. Responds with a `Vec<(EA, String)>`.
+	GetAllNames { tx: OneshotSender<Vec<(EA, String)>> },
+
+	/// Gets the number of spans in `seg`. Responds with a `usize`.
+	GetNumSpans { seg: SegId, tx: OneshotSender<usize> },
+
+	/// Gets the EAs for a range of spans in `seg`, whose 0-based indexes are
+	/// `[start_idx, end_idx)`. Responds with a `Vec<EA>`, one for each span.
+	GetSpanRangeEAs { seg: SegId, start_idx: usize, end_idx: usize, tx: OneshotSender<Vec<EA>> },
+
+	/// Given an EA, get the index of the span in that segment's span map.
+	GetSpanIndexFromEA { ea: EA, tx: OneshotSender<SpanIndex> },
+
+	/// Renders a span at the given EA into a form displayable in the UI.
+	GetRenderedSpan { ea: EA, tx: OneshotSender<RenderedSpan> },
+}
+
+// ------------------------------------------------------------------------------------------------
+// Backend
+// ------------------------------------------------------------------------------------------------
+
+pub struct Backend {
+	event_rx:   Receiver<BackendEvent>,
+	command_tx: Sender<BackendCommand>,
+}
+
+impl Backend {
+	pub fn on_new_thread() -> Self {
+		let (event_tx, event_rx) = channel();
+		let (command_tx, command_rx) = channel();
+
+		ThreadBuilder::new().name("backend thread".into()).spawn(move || {
+			BackendThread { event_tx, command_rx }.main_loop();
+		}).expect("failed to spawn backend thread!");
+
+		Self { event_rx, command_tx }
+	}
+
+	pub fn get_all_names(&self) -> Vec<(EA, String)> {
+		self.send_and_get(|tx| BackendCommand::GetAllNames { tx })
+	}
+
+	pub fn get_num_spans(&self, seg: SegId) -> usize {
+		self.send_and_get(|tx| BackendCommand::GetNumSpans { seg, tx })
+	}
+
+	pub fn get_span_range_eas(&self, seg: SegId, start_idx: usize, end_idx: usize) -> Vec<EA> {
+		self.send_and_get(|tx| BackendCommand::GetSpanRangeEAs { seg, start_idx, end_idx, tx })
+	}
+
+	pub fn get_span_index_from_ea(&self, ea: EA) -> SpanIndex {
+		self.send_and_get(|tx| BackendCommand::GetSpanIndexFromEA { ea, tx })
+	}
+
+	pub fn get_rendered_span(&self, ea: EA) -> RenderedSpan {
+		self.send_and_get(|tx| BackendCommand::GetRenderedSpan { ea, tx })
+	}
+
+	fn send_and_get<Ret>(&self, f: impl FnOnce(OneshotSender<Ret>) -> BackendCommand) -> Ret {
+		let (tx, rx) = oneshot_channel();
+		self.command_tx.send(f(tx)).expect("backend crashed??");
+		rx.recv().expect("backend crashed??")
+	}
+}
+
+// ------------------------------------------------------------------------------------------------
+// BackendThread
+// ------------------------------------------------------------------------------------------------
+
+struct BackendThread {
+	event_tx:   Sender<BackendEvent>,
+	command_rx: Receiver<BackendCommand>,
+}
+
+impl BackendThread {
+	fn main_loop(&self) {
+		let spanmap = SpanMap::new_dummy();
+
+		for command in self.command_rx.iter() {
+			log::debug!("command: {:?}", command);
+
+			use BackendCommand::*;
+			match command {
+				GetAllNames { tx } => {
+					// TODO: temporary
+					let response = TEST_DATA.iter().map(|&(offs, _)| {
+						(EA::new(SegId(0), offs), format!("PRG0_loc_{:04X}", offs).into())
+					}).collect();
+
+					respond(tx, response);
+				}
+				GetNumSpans { seg, tx } => {
+					// TODO: temporary
+					assert!(seg == SegId(0));
+					respond(tx, spanmap.len());
+				}
+				GetSpanRangeEAs { seg, start_idx, end_idx, tx } => {
+					// TODO: temporary
+					assert!(seg == SegId(0));
+					let response = spanmap.bracket(start_idx, end_idx)
+						.map(|(&offs, _)| EA::new(SegId(0), offs.0))
+						.collect();
+
+					respond(tx, response);
+				}
+				GetSpanIndexFromEA { ea, tx } => {
+					// TODO: temporary
+					assert!(ea.seg() == SegId(0));
+					respond(tx, spanmap.offset_to_idx(SegOffset(ea.offs())).into());
+				}
+				GetRenderedSpan { ea, tx } => {
+					// TODO: temporary
+					assert!(ea.seg() == SegId(0));
+					respond(tx, spanmap.span_at(SegOffset(ea.offs())).into());
+				}
+			}
+		}
+	}
+}
+
+fn respond<T>(tx: OneshotSender<T>, response: T) {
+	tx.send(response).expect("UI thread crashed??");
+}
