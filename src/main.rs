@@ -17,7 +17,7 @@ mod dummy_spanmap;
 mod test_data;
 mod ui;
 
-use backend::{ Backend, BackendEvent };
+use backend::{ Backend, BackendEvent, SegmentChangedEvent };
 use codeview::{ CodeViewModel };
 use dummy_spanmap::{ SegOffset };
 use ui::*;
@@ -47,6 +47,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 	{
 		let backend = backend.clone();
+		window.global::<Host>().on_testing_clicked_code(move |segid, offset| {
+			let ea = EA::new(SegId(segid as u16), offset as usize);
+			backend.testing_change_code(ea);
+		});
+	}
+
+	{
+		let backend = backend.clone();
 		window.global::<Host>().on_ea_to_idx(move |segid, offset| {
 			let ea = EA::new(SegId(segid as u16), offset as usize);
 			let idx = backend.get_span_index_from_ea(ea);
@@ -60,12 +68,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 		let window_ = window.clone();
 		window.global::<Host>().on_check_events(move || {
 			for event in backend.pending_events() {
+				use BackendEvent::*;
+
 				match event {
-					BackendEvent::SegmentChanged { ea, idx, ev } => {
+					SegmentChanged { ea, idx, ev } => {
 						info!("segment changed {:?} {:?} {:?}", ea, idx, ev);
+
+						use SegmentChangedEvent::*;
+						match ev {
+							Add { .. } => {} // TODO
+							Remove { .. } => {} // TODO
+							Change => { cvm.span_changed(idx); }
+						}
 					}
 
-					BackendEvent::AutoAnalysisStatus(running) => {
+					AutoAnalysisStatus(running) => {
 						if running {
 							info!("auto-analysis started");
 						} else {

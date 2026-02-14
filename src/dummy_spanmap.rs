@@ -84,6 +84,11 @@ impl SpanMap {
 		self.spans.get(&offs).unwrap()
 	}
 
+	pub fn testing_change_code(&mut self, offs: SegOffset) -> SpanIndex {
+		self.spans.get_mut(&offs).unwrap().push_str("\nhi");
+		self.offset_to_idx(offs)
+	}
+
 	// pub fn iter(&self) -> BTreeIter<'_, SegOffset, String> {
 	// 	self.spans.iter()
 	// }

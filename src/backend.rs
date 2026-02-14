@@ -19,10 +19,10 @@ use crate::test_data::{ TEST_DATA };
 #[non_exhaustive]
 #[derive(Debug, Copy, Clone)]
 pub enum SegmentChangedEvent {
-	/// This is a new span.
-	Add,
-	/// The span was deleted.
-	Remove,
+	/// This is a new span. `new_num_spans` is how many spans are in the span map now.
+	Add { new_num_spans: usize },
+	/// The span was deleted. `new_num_spans` is how many spans are in the span map now.
+	Remove { new_num_spans: usize },
 	/// An existing span was changed in some way.
 	Change,
 }
@@ -79,6 +79,9 @@ pub enum BackendCommand {
 
 	/// FOR TESTING: fake an auto-analysis to test the thread blocking behavior
 	TestingFakeAutoAnalysis,
+
+	/// FOR TESTING: "change" some code to test the UI
+	TestingChangeCode { ea: EA },
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -130,6 +133,10 @@ impl Backend {
 		self.send(BackendCommand::TestingFakeAutoAnalysis);
 	}
 
+	pub fn testing_change_code(&self, ea: EA) {
+		self.send(BackendCommand::TestingChangeCode { ea });
+	}
+
 	fn send_and_get<Ret>(&self, f: impl FnOnce(OneshotSender<Ret>) -> BackendCommand) -> Ret {
 		let (tx, rx) = oneshot_channel();
 		self.send(f(tx));
@@ -152,7 +159,7 @@ struct BackendThread {
 
 impl BackendThread {
 	fn main_loop(&self) {
-		let spanmap = SpanMap::new_dummy();
+		let mut spanmap = SpanMap::new_dummy();
 
 		for command in self.command_rx.iter() {
 			use BackendCommand::*;
@@ -202,6 +209,12 @@ impl BackendThread {
 					self.event(BackendEvent::AutoAnalysisStatus(true));
 					thread::sleep(Duration::from_millis(3000));
 					self.event(BackendEvent::AutoAnalysisStatus(false));
+				}
+				TestingChangeCode { ea } => {
+					assert!(ea.seg() == SegId(0));
+					let idx = spanmap.testing_change_code(SegOffset(ea.offs()));
+					self.event(BackendEvent::SegmentChanged	{
+						ea, idx, ev: SegmentChangedEvent::Change });
 				}
 			}
 		}

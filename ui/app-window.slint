@@ -78,6 +78,9 @@ export global Host {
 	testing-fake-autoanalysis => {
 		autoanalysis-running = !autoanalysis-running;
 	}
+
+	/// Tell the host that some code was clicked, for testing.
+	callback testing-clicked-code(int, int);
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -150,6 +153,7 @@ component CodeViewItem inherits Rectangle {
 
 		clicked => {
 			debug("clicked on code at \{data.seg}:\{data.offs}");
+			Host.testing-clicked-code(data.seg, data.offs);
 		}
 	}
 

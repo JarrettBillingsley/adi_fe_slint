@@ -5,7 +5,7 @@ use std::rc::{ Rc };
 
 use log::*;
 
-use slint::{ Model, ModelTracker };
+use slint::{ Model, ModelTracker, ModelNotify };
 
 use adi::{ EA, SegId };
 
@@ -31,6 +31,8 @@ pub struct CodeViewModel {
 
 	/// cache maps from [`SpanIndex`] to [`SegOffset`].
 	cache: RefCell<HashMap<SpanIndex, SegOffset>>,
+
+	notify: ModelNotify,
 }
 
 impl CodeViewModel {
@@ -41,6 +43,7 @@ impl CodeViewModel {
 			seg,
 			spanmap_len,
 			cache: RefCell::new(HashMap::with_capacity(CACHE_CAPACITY)),
+			notify: ModelNotify::default(),
 		}
 	}
 
@@ -124,6 +127,14 @@ impl CodeViewModel {
 		let rendered = self.backend.get_rendered_span(ea);
 		(segoffs, rendered)
 	}
+
+	pub fn span_changed(&self, row: SpanIndex) {
+		// if the row is currently cached, evict it.
+		self.cache.borrow_mut().remove(&row);
+
+		// this will trigger `row_data` to be called which will pull it back in.
+		self.notify.row_changed(row.0);
+	}
 }
 
 impl Model for CodeViewModel {
@@ -148,8 +159,15 @@ impl Model for CodeViewModel {
 		})
 	}
 
+	fn set_row_data(&self, row: usize, _data: Self::Data) {
+		// ignoring _data here because the only time data would be passed in is if the UI changes
+		// the model's data fields, which... makes no sense in this case. this model just reflects
+		// the actual underlying data.
+
+		self.span_changed(SpanIndex(row));
+	}
+
 	fn model_tracker(&self) -> &dyn ModelTracker {
-		// TODO
-		&()
+		&self.notify
 	}
 }
